@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	zenmanage "github.com/zenmanage/zenmanage-go"
-	"github.com/zenmanage/zenmanage-go/internal/testutil"
-	"github.com/zenmanage/zenmanage-go/middleware"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
+	"github.com/zenmanage/zenmanage-go/v2/internal/testutil"
+	"github.com/zenmanage/zenmanage-go/v2/middleware"
 )
 
 func TestInjectFlags_NoUserID(t *testing.T) {
@@ -165,4 +165,27 @@ func TestFlagManagerFromContext_Nil(t *testing.T) {
 	if fm != nil {
 		t.Fatal("expected nil when no manager injected")
 	}
+}
+
+func TestGetString_MismatchedTypeReturnsEmpty(t *testing.T) {
+	client := testutil.BuildPreloadedClient(t)
+
+	handler := middleware.InjectFlags(client, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		for _, key := range []string{"feat", "count", "config"} {
+			v, err := middleware.GetString(r.Context(), key, "default")
+			if err != nil || v != "" {
+				t.Errorf("GetString(%s): expected \"\", got %q (err=%v)", key, v, err)
+			}
+		}
+		for _, key := range []string{"feat", "color", "config"} {
+			n, err := middleware.GetNumber(r.Context(), key, 9)
+			if err != nil || n != 0 {
+				t.Errorf("GetNumber(%s): expected 0, got %v (err=%v)", key, n, err)
+			}
+		}
+		if n, err := middleware.GetNumber(r.Context(), "count", 9); err != nil || n != 42 {
+			t.Errorf("GetNumber(count): expected 42, got %v (err=%v)", n, err)
+		}
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 }

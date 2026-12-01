@@ -15,7 +15,7 @@ Add feature flags to your Go services in minutes. Control feature rollouts, run 
 ## Installation
 
 ~~~bash
-go get github.com/zenmanage/zenmanage-go
+go get github.com/zenmanage/zenmanage-go/v2
 ~~~
 
 Requirements:
@@ -41,7 +41,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/zenmanage/zenmanage-go"
+    "github.com/zenmanage/zenmanage-go/v2"
 )
 
 func main() {
@@ -182,14 +182,16 @@ A flag's `Type()` is one of `FlagTypeBoolean`, `FlagTypeString`, `FlagTypeNumber
 
 **`AsJSON()`** returns the decoded value as `map[string]any` for a JSON object or `[]any` for a JSON array — matching how the rest of the SDK unmarshals API responses via `encoding/json`.
 
-**Calling a mismatched accessor never returns a lossy conversion of another type's value — it falls back to that accessor's own safe zero value:**
+**Calling a mismatched accessor never returns a conversion of another type's value. `AsString()` returns `""` and `AsNumber()` returns `0` unless the flag is that type, and `AsBool()` and `AsJSON()` fall back to their own safe values:**
 
 | Flag type ↓ \ Called → | `AsBool()` | `AsString()` | `AsNumber()` | `AsJSON()` |
 |---|---|---|---|---|
-| `boolean` | the bool | `"true"`/`"false"` | `1`/`0` | `map[string]any{}` |
-| `string` | `true` | the string | parsed number, or `0` | `map[string]any{}` |
-| `number` | `true` | formatted number | the number | `map[string]any{}` |
+| `boolean` | the bool | `""` | `0` | `map[string]any{}` |
+| `string` | `true` | the string | `0` | `map[string]any{}` |
+| `number` | `true` | `""` | the number | `map[string]any{}` |
 | `json` | `true` | `""` | `0` | the decoded `map[string]any`/`[]any` |
+
+The `GetString` and `GetNumber` helpers, including the ones in the `middleware` packages, follow the same rules: `GetString` on a number flag returns `""`, and `GetNumber` on a string flag returns `0`. To read a number as text, format it yourself with `strconv.FormatFloat(flag.AsNumber(), 'f', -1, 64)`.
 
 `AsBool()` returns `true` unconditionally for every non-boolean type, regardless of the underlying value — a `string`/`number`/`json` flag's value is wrapped in a non-empty envelope, and that wrapper is always truthy. This includes a number flag set to `0` or a string flag set to `""`/`"false"`. Only an actual boolean flag returns its real value.
 
@@ -241,7 +243,7 @@ fits naturally into HTTP request handling.
 ### net/http (standard library)
 
 ~~~go
-import "github.com/zenmanage/zenmanage-go/middleware"
+import "github.com/zenmanage/zenmanage-go/v2/middleware"
 
 mux := http.NewServeMux()
 mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -260,11 +262,11 @@ wires up a user context so rollout and targeting rules apply per-request.
 Requires Go 1.26.11 or newer.
 
 ~~~bash
-go get github.com/zenmanage/zenmanage-go/middleware/gin
+go get github.com/zenmanage/zenmanage-go/middleware/gin/v2
 ~~~
 
 ~~~go
-import ginmw "github.com/zenmanage/zenmanage-go/middleware/gin"
+import ginmw "github.com/zenmanage/zenmanage-go/middleware/gin/v2"
 
 r := gin.Default()
 r.Use(ginmw.InjectFlags(zmClient))
@@ -280,11 +282,11 @@ r.GET("/feature", func(c *gin.Context) {
 Requires Go 1.26.11 or newer.
 
 ~~~bash
-go get github.com/zenmanage/zenmanage-go/middleware/echo
+go get github.com/zenmanage/zenmanage-go/middleware/echo/v2
 ~~~
 
 ~~~go
-import echomw "github.com/zenmanage/zenmanage-go/middleware/echo"
+import echomw "github.com/zenmanage/zenmanage-go/middleware/echo/v2"
 
 e := echo.New()
 e.Use(echomw.InjectFlags(zmClient))
@@ -305,7 +307,7 @@ errors from other errors with `errors.As`:
 import (
     "errors"
 
-    "github.com/zenmanage/zenmanage-go"
+    "github.com/zenmanage/zenmanage-go/v2"
 )
 
 flag, err := client.Flags().Single(ctx, "unknown-flag")

@@ -1,5 +1,7 @@
 // Package testutil provides test-only helpers shared by the zenmanage-go SDK
-// and its middleware submodules (net/http, gin, echo). It is not part of the
+// and its net/http middleware package. The gin and echo middleware modules
+// keep their own copies in _test.go files, because they cannot import this
+// internal package from outside the /v2 module path. It is not part of the
 // public API.
 package testutil
 
@@ -9,12 +11,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	zenmanage "github.com/zenmanage/zenmanage-go"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
 const rulesJSON = `{"version":"1","flags":[` +
 	`{"version":"1","type":"boolean","key":"feat","name":"Feature","target":{"value":{"value":{"boolean":true}}},"rules":[]},` +
 	`{"version":"1","type":"string","key":"color","name":"Color","target":{"value":{"value":{"string":"hello"}}},"rules":[]},` +
+	`{"version":"1","type":"number","key":"count","name":"Count","target":{"value":{"value":{"number":42}}},"rules":[]},` +
 	`{"version":"1","type":"json","key":"config","name":"Config","target":{"value":{"value":{"json":{"mode":"dark"}}}},"rules":[]}` +
 	`]}`
 

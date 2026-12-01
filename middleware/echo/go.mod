@@ -1,10 +1,10 @@
-module github.com/zenmanage/zenmanage-go/middleware/echo
+module github.com/zenmanage/zenmanage-go/middleware/echo/v2
 
 go 1.26.11
 
 require (
 	github.com/labstack/echo/v4 v4.16.6
-	github.com/zenmanage/zenmanage-go v1.1.1
+	github.com/zenmanage/zenmanage-go/v2 v2.0.0
 )
 
 require (
@@ -23,4 +23,4 @@ require (
 // release on the Go module proxy. Ignored by anyone importing this module as
 // a dependency — replace directives only apply when this go.mod is the main
 // module being built (our own CI/dev), never transitively.
-replace github.com/zenmanage/zenmanage-go => ../..
+replace github.com/zenmanage/zenmanage-go/v2 => ../..

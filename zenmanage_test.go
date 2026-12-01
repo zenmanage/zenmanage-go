@@ -142,3 +142,24 @@ func TestGetJSONConvenienceTypedDefault(t *testing.T) {
 		t.Fatalf("expected the typed map default to be returned unchanged, got %+v (%T)", v, v)
 	}
 }
+
+// TestConvenienceMismatchedTypesReturnZeroValues pins the cross-type coercion
+// table for the Get* helpers: asking for the wrong type yields "" or 0, never
+// a conversion of the flag's real value.
+func TestConvenienceMismatchedTypesReturnZeroValues(t *testing.T) {
+	client := newConvenienceClient(t)
+	ctx := context.Background()
+
+	for _, key := range []string{"enabled-flag", "number-flag", "json-flag"} {
+		v, err := client.GetString(ctx, key, "user-1", "fallback")
+		if err != nil || v != "" {
+			t.Errorf("GetString(%s): expected \"\", got %q (err=%v)", key, v, err)
+		}
+	}
+	for _, key := range []string{"enabled-flag", "string-flag", "json-flag"} {
+		n, err := client.GetNumber(ctx, key, "user-1", 99)
+		if err != nil || n != 0 {
+			t.Errorf("GetNumber(%s): expected 0, got %v (err=%v)", key, n, err)
+		}
+	}
+}

@@ -2,7 +2,6 @@ package zenmanage
 
 import (
 	"reflect"
-	"strconv"
 )
 
 // Flag is an evaluated flag object with helper accessors.
@@ -140,42 +139,30 @@ func (f Flag) AsBool() bool {
 	return true
 }
 
-// AsString coerces value to string.
+// AsString returns the flag's value when it is a string flag. For every other
+// flag type (boolean, number, json) it returns "" rather than a lossy
+// conversion, per the cross-SDK coercion contract.
 func (f Flag) AsString() string {
-	switch v := f.Value().(type) {
-	case bool:
-		if v {
-			return "true"
-		}
-		return "false"
-	case string:
-		return v
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	default:
+	if f.typ != FlagTypeString {
 		return ""
 	}
+	if s, ok := f.Value().(string); ok {
+		return s
+	}
+	return ""
 }
 
-// AsNumber coerces value to float64.
+// AsNumber returns the flag's value when it is a number flag. For every other
+// flag type (boolean, string, json) it returns 0 rather than a lossy
+// conversion, per the cross-SDK coercion contract.
 func (f Flag) AsNumber() float64 {
-	switch v := f.Value().(type) {
-	case bool:
-		if v {
-			return 1
-		}
-		return 0
-	case string:
-		n, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			return 0
-		}
-		return n
-	case float64:
-		return v
-	default:
+	if f.typ != FlagTypeNumber {
 		return 0
 	}
+	if n, ok := f.Value().(float64); ok {
+		return n
+	}
+	return 0
 }
 
 // AsJSON coerces the value to a JSON-decoded structure: typically a

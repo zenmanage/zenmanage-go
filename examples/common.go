@@ -6,7 +6,7 @@ package examples
 import (
 	"time"
 
-	"github.com/zenmanage/zenmanage-go"
+	"github.com/zenmanage/zenmanage-go/v2"
 )
 
 func newClient(token string) (*zenmanage.Zenmanage, error) {

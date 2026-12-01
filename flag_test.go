@@ -16,8 +16,8 @@ func TestFlagConversions(t *testing.T) {
 		Number  *float64 `json:"number,omitempty"`
 		JSON    any      `json:"json,omitempty"`
 	}{Boolean: &b}}}}
-	if !fb.IsEnabled() || fb.AsNumber() != 1 || fb.AsString() != "true" {
-		t.Fatalf("boolean conversions failed")
+	if !fb.IsEnabled() || fb.AsNumber() != 0 || fb.AsString() != "" {
+		t.Fatalf("boolean conversions failed: AsNumber() and AsString() must return zero values")
 	}
 
 	fs := Flag{typ: FlagTypeString, target: Target{Value: ValueEnvelope{Value: struct {
@@ -26,7 +26,7 @@ func TestFlagConversions(t *testing.T) {
 		Number  *float64 `json:"number,omitempty"`
 		JSON    any      `json:"json,omitempty"`
 	}{String: &s}}}}
-	if fs.AsString() != "hello" || fs.AsBool() != true {
+	if fs.AsString() != "hello" || fs.AsBool() != true || fs.AsNumber() != 0 {
 		t.Fatalf("string conversions failed")
 	}
 
@@ -36,7 +36,7 @@ func TestFlagConversions(t *testing.T) {
 		Number  *float64 `json:"number,omitempty"`
 		JSON    any      `json:"json,omitempty"`
 	}{Number: &n}}}}
-	if fn.AsNumber() != 42.5 || fn.AsString() != "42.5" {
+	if fn.AsNumber() != 42.5 || fn.AsString() != "" {
 		t.Fatalf("number conversions failed")
 	}
 }
@@ -209,5 +209,87 @@ func TestDefaultFlagTypeInference(t *testing.T) {
 	}
 	if got, ok := f.AsJSON().([]int); !ok || !reflect.DeepEqual(got, typedSliceDefault) {
 		t.Fatalf("expected AsJSON() to return the typed slice default unchanged, got %+v", f.AsJSON())
+	}
+}
+
+// TestFlagCoercionZeroValues pins the cross-SDK coercion table: AsString()
+// and AsNumber() return "" / 0 for any flag whose type isn't their own.
+func TestFlagCoercionZeroValues(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		value      any
+		wantString string
+		wantNumber float64
+	}{
+		{"boolean true", true, "", 0},
+		{"boolean false", false, "", 0},
+		{"string", "hello", "hello", 0},
+		{"numeric string", "42", "42", 0},
+		{"empty string", "", "", 0},
+		{"number", float64(42), "", 42},
+		{"fractional number", 42.5, "", 42.5},
+		{"zero number", float64(0), "", 0},
+		{"json object", map[string]any{"a": float64(1)}, "", 0},
+		{"json array", []any{float64(1)}, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDefaultFlag("k", tc.value)
+			if got := f.AsString(); got != tc.wantString {
+				t.Errorf("AsString() = %q, want %q", got, tc.wantString)
+			}
+			if got := f.AsNumber(); got != tc.wantNumber {
+				t.Errorf("AsNumber() = %v, want %v", got, tc.wantNumber)
+			}
+		})
+	}
+}
+
+// TestFlagCoercionIgnoresJSONScalars guards against a json flag whose value
+// happens to be a scalar leaking through AsString()/AsNumber(): both accessors
+// check the declared flag type first.
+func TestFlagCoercionIgnoresJSONScalars(t *testing.T) {
+	for _, v := range []any{"hello", float64(7)} {
+		f := Flag{typ: FlagTypeJSON, target: Target{Value: ValueEnvelope{Value: struct {
+			Boolean *bool    `json:"boolean,omitempty"`
+			String  *string  `json:"string,omitempty"`
+			Number  *float64 `json:"number,omitempty"`
+			JSON    any      `json:"json,omitempty"`
+		}{JSON: v}}}}
+		if f.AsString() != "" || f.AsNumber() != 0 {
+			t.Fatalf("json flag with scalar %v: AsString()=%q AsNumber()=%v, want \"\" and 0", v, f.AsString(), f.AsNumber())
+		}
+	}
+}
+
+// TestFlagCoercionUsesDeclaredType covers an envelope that holds a value for
+// a different type than the flag declares: the declared type decides.
+func TestFlagCoercionUsesDeclaredType(t *testing.T) {
+	str, num, b := "hello", float64(7), true
+	envelope := func() ValueEnvelope {
+		return ValueEnvelope{Value: struct {
+			Boolean *bool    `json:"boolean,omitempty"`
+			String  *string  `json:"string,omitempty"`
+			Number  *float64 `json:"number,omitempty"`
+			JSON    any      `json:"json,omitempty"`
+		}{Boolean: &b, String: &str, Number: &num}}
+	}
+
+	for _, tc := range []struct {
+		typ        FlagType
+		wantString string
+		wantNumber float64
+	}{
+		{FlagTypeString, "hello", 0},
+		{FlagTypeNumber, "", 7},
+		{FlagTypeBoolean, "", 0},
+		{FlagTypeJSON, "", 0},
+	} {
+		f := Flag{typ: tc.typ, target: Target{Value: envelope()}}
+		if got := f.AsString(); got != tc.wantString {
+			t.Errorf("%s: AsString() = %q, want %q", tc.typ, got, tc.wantString)
+		}
+		if got := f.AsNumber(); got != tc.wantNumber {
+			t.Errorf("%s: AsNumber() = %v, want %v", tc.typ, got, tc.wantNumber)
+		}
 	}
 }

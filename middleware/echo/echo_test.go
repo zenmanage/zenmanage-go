@@ -6,9 +6,8 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
-	zenmanage "github.com/zenmanage/zenmanage-go"
-	"github.com/zenmanage/zenmanage-go/internal/testutil"
-	echomiddleware "github.com/zenmanage/zenmanage-go/middleware/echo"
+	echomiddleware "github.com/zenmanage/zenmanage-go/middleware/echo/v2"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
 func newTestContext(e *echo.Echo, req *http.Request) (echo.Context, *httptest.ResponseRecorder) {
@@ -17,7 +16,7 @@ func newTestContext(e *echo.Echo, req *http.Request) (echo.Context, *httptest.Re
 }
 
 func TestInjectFlags_NoUserID(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var gotFM *zenmanage.FlagManager
 	e := echo.New()
@@ -36,7 +35,7 @@ func TestInjectFlags_NoUserID(t *testing.T) {
 }
 
 func TestInjectFlags_WithUserID(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var gotFM *zenmanage.FlagManager
 	e := echo.New()
@@ -56,7 +55,7 @@ func TestInjectFlags_WithUserID(t *testing.T) {
 }
 
 func TestIsEnabled_ViaEchoContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var enabled bool
 	var evalErr error
@@ -90,7 +89,7 @@ func TestIsEnabled_NoManager(t *testing.T) {
 }
 
 func TestGetString_ViaEchoContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var val string
 	var evalErr error
@@ -127,7 +126,7 @@ func TestGetString_NoManager(t *testing.T) {
 }
 
 func TestGetNumber_ViaEchoContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	e := echo.New()
 	e.Use(echomiddleware.InjectFlags(client))
@@ -161,7 +160,7 @@ func TestGetNumber_NoManager(t *testing.T) {
 }
 
 func TestGetJSON_ViaEchoContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	e := echo.New()
 	e.Use(echomiddleware.InjectFlags(client))
@@ -205,4 +204,31 @@ func TestFlagManagerFromContext_Nil(t *testing.T) {
 	if fm != nil {
 		t.Fatal("expected nil when no manager injected")
 	}
+}
+
+func TestGetString_GetNumber_MismatchedTypeReturnZeroValues(t *testing.T) {
+	client := buildPreloadedClient(t)
+
+	e := echo.New()
+	e.Use(echomiddleware.InjectFlags(client))
+	e.GET("/", func(c echo.Context) error {
+		for _, key := range []string{"feat", "count", "config"} {
+			v, err := echomiddleware.GetString(c, key, "default")
+			if err != nil || v != "" {
+				t.Errorf("GetString(%s): expected \"\", got %q (err=%v)", key, v, err)
+			}
+		}
+		for _, key := range []string{"feat", "color", "config"} {
+			n, err := echomiddleware.GetNumber(c, key, 9)
+			if err != nil || n != 0 {
+				t.Errorf("GetNumber(%s): expected 0, got %v (err=%v)", key, n, err)
+			}
+		}
+		if n, err := echomiddleware.GetNumber(c, "count", 9); err != nil || n != 42 {
+			t.Errorf("GetNumber(count): expected 42, got %v (err=%v)", n, err)
+		}
+		return nil
+	})
+
+	e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 }

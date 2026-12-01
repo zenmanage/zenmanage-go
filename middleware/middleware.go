@@ -23,7 +23,7 @@ import (
 	"context"
 	"net/http"
 
-	zenmanage "github.com/zenmanage/zenmanage-go"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
 type contextKey struct{}
