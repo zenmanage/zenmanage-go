@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	ginmiddleware "github.com/zenmanage/zenmanage-go/middleware/gin"
+	ginmiddleware "github.com/zenmanage/zenmanage-go/middleware/gin/v2"
 	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 

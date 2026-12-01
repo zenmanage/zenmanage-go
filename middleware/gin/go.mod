@@ -1,4 +1,4 @@
-module github.com/zenmanage/zenmanage-go/middleware/gin
+module github.com/zenmanage/zenmanage-go/middleware/gin/v2
 
 go 1.26.11
 

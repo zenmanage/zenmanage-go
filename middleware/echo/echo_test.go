@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
-	echomiddleware "github.com/zenmanage/zenmanage-go/middleware/echo"
+	echomiddleware "github.com/zenmanage/zenmanage-go/middleware/echo/v2"
 	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 

@@ -262,11 +262,11 @@ wires up a user context so rollout and targeting rules apply per-request.
 Requires Go 1.26.11 or newer.
 
 ~~~bash
-go get github.com/zenmanage/zenmanage-go/middleware/gin
+go get github.com/zenmanage/zenmanage-go/middleware/gin/v2
 ~~~
 
 ~~~go
-import ginmw "github.com/zenmanage/zenmanage-go/middleware/gin"
+import ginmw "github.com/zenmanage/zenmanage-go/middleware/gin/v2"
 
 r := gin.Default()
 r.Use(ginmw.InjectFlags(zmClient))
@@ -282,11 +282,11 @@ r.GET("/feature", func(c *gin.Context) {
 Requires Go 1.26.11 or newer.
 
 ~~~bash
-go get github.com/zenmanage/zenmanage-go/middleware/echo
+go get github.com/zenmanage/zenmanage-go/middleware/echo/v2
 ~~~
 
 ~~~go
-import echomw "github.com/zenmanage/zenmanage-go/middleware/echo"
+import echomw "github.com/zenmanage/zenmanage-go/middleware/echo/v2"
 
 e := echo.New()
 e.Use(echomw.InjectFlags(zmClient))

@@ -1,4 +1,4 @@
-module github.com/zenmanage/zenmanage-go/middleware/echo
+module github.com/zenmanage/zenmanage-go/middleware/echo/v2
 
 go 1.26.11
 
