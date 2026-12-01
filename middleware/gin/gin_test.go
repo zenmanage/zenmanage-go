@@ -7,7 +7,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	ginmiddleware "github.com/zenmanage/zenmanage-go/middleware/gin"
-	"github.com/zenmanage/zenmanage-go/middleware/gin/internal/testutil"
 	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
@@ -20,7 +19,7 @@ func newTestContext(req *http.Request) (*gin.Context, *httptest.ResponseRecorder
 }
 
 func TestInjectFlags_NoUserID(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var gotFM *zenmanage.FlagManager
 	router := gin.New()
@@ -38,7 +37,7 @@ func TestInjectFlags_NoUserID(t *testing.T) {
 }
 
 func TestInjectFlags_WithUserID(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var gotFM *zenmanage.FlagManager
 	router := gin.New()
@@ -57,7 +56,7 @@ func TestInjectFlags_WithUserID(t *testing.T) {
 }
 
 func TestIsEnabled_ViaGinContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var enabled bool
 	var evalErr error
@@ -92,7 +91,7 @@ func TestIsEnabled_NoManager(t *testing.T) {
 }
 
 func TestGetString_ViaGinContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var val string
 	var evalErr error
@@ -127,7 +126,7 @@ func TestGetString_NoManager(t *testing.T) {
 }
 
 func TestGetNumber_ViaGinContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	router := gin.New()
 	router.Use(ginmiddleware.InjectFlags(client))
@@ -159,7 +158,7 @@ func TestGetNumber_NoManager(t *testing.T) {
 }
 
 func TestGetJSON_ViaGinContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	router := gin.New()
 	router.Use(ginmiddleware.InjectFlags(client))

@@ -243,3 +243,20 @@ func TestFlagCoercionZeroValues(t *testing.T) {
 		})
 	}
 }
+
+// TestFlagCoercionIgnoresJSONScalars guards against a json flag whose value
+// happens to be a scalar leaking through AsString()/AsNumber(): both accessors
+// check the declared flag type first.
+func TestFlagCoercionIgnoresJSONScalars(t *testing.T) {
+	for _, v := range []any{"hello", float64(7)} {
+		f := Flag{typ: FlagTypeJSON, target: Target{Value: ValueEnvelope{Value: struct {
+			Boolean *bool    `json:"boolean,omitempty"`
+			String  *string  `json:"string,omitempty"`
+			Number  *float64 `json:"number,omitempty"`
+			JSON    any      `json:"json,omitempty"`
+		}{JSON: v}}}}
+		if f.AsString() != "" || f.AsNumber() != 0 {
+			t.Fatalf("json flag with scalar %v: AsString()=%q AsNumber()=%v, want \"\" and 0", v, f.AsString(), f.AsNumber())
+		}
+	}
+}

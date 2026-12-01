@@ -1,9 +1,4 @@
-// Package testutil provides test-only helpers for the gin middleware module.
-// It mirrors the root module's internal/testutil, which this module cannot
-// import: Go's internal-package rule is path-based, and the root module's
-// /v2 path no longer prefixes this module's path. It is not part of the
-// public API.
-package testutil
+package echomiddleware_test
 
 import (
 	"encoding/json"
@@ -14,15 +9,20 @@ import (
 	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
+// Test-only helper. It lives in a _test.go file (rather than an internal
+// package) so it stays out of the module's coverage total; the root module's
+// internal/testutil can't be imported here because the /v2 path no longer
+// prefixes this module's path.
+
 const rulesJSON = `{"version":"1","flags":[` +
 	`{"version":"1","type":"boolean","key":"feat","name":"Feature","target":{"value":{"value":{"boolean":true}}},"rules":[]},` +
 	`{"version":"1","type":"string","key":"color","name":"Color","target":{"value":{"value":{"string":"hello"}}},"rules":[]},` +
 	`{"version":"1","type":"json","key":"config","name":"Config","target":{"value":{"value":{"json":{"mode":"dark"}}}},"rules":[]}` +
 	`]}`
 
-// BuildPreloadedClient sets up a mock HTTP server that returns three flags
+// buildPreloadedClient sets up a mock HTTP server that returns three flags
 // and returns a Zenmanage client pointed at that server.
-func BuildPreloadedClient(t *testing.T) *zenmanage.Zenmanage {
+func buildPreloadedClient(t *testing.T) *zenmanage.Zenmanage {
 	t.Helper()
 
 	var srv *httptest.Server

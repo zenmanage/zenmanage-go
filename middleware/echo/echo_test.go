@@ -7,7 +7,6 @@ import (
 
 	"github.com/labstack/echo/v4"
 	echomiddleware "github.com/zenmanage/zenmanage-go/middleware/echo"
-	"github.com/zenmanage/zenmanage-go/middleware/echo/internal/testutil"
 	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
@@ -17,7 +16,7 @@ func newTestContext(e *echo.Echo, req *http.Request) (echo.Context, *httptest.Re
 }
 
 func TestInjectFlags_NoUserID(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var gotFM *zenmanage.FlagManager
 	e := echo.New()
@@ -36,7 +35,7 @@ func TestInjectFlags_NoUserID(t *testing.T) {
 }
 
 func TestInjectFlags_WithUserID(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var gotFM *zenmanage.FlagManager
 	e := echo.New()
@@ -56,7 +55,7 @@ func TestInjectFlags_WithUserID(t *testing.T) {
 }
 
 func TestIsEnabled_ViaEchoContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var enabled bool
 	var evalErr error
@@ -90,7 +89,7 @@ func TestIsEnabled_NoManager(t *testing.T) {
 }
 
 func TestGetString_ViaEchoContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	var val string
 	var evalErr error
@@ -127,7 +126,7 @@ func TestGetString_NoManager(t *testing.T) {
 }
 
 func TestGetNumber_ViaEchoContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	e := echo.New()
 	e.Use(echomiddleware.InjectFlags(client))
@@ -161,7 +160,7 @@ func TestGetNumber_NoManager(t *testing.T) {
 }
 
 func TestGetJSON_ViaEchoContext(t *testing.T) {
-	client := testutil.BuildPreloadedClient(t)
+	client := buildPreloadedClient(t)
 
 	e := echo.New()
 	e.Use(echomiddleware.InjectFlags(client))

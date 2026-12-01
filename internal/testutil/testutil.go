@@ -1,7 +1,8 @@
 // Package testutil provides test-only helpers shared by the zenmanage-go SDK
 // and its net/http middleware package. The gin and echo middleware modules
-// keep their own copies, because they cannot import this internal package
-// from outside the /v2 module path. It is not part of the public API.
+// keep their own copies in _test.go files, because they cannot import this
+// internal package from outside the /v2 module path. It is not part of the
+// public API.
 package testutil
 
 import (

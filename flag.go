@@ -143,6 +143,9 @@ func (f Flag) AsBool() bool {
 // flag type (boolean, number, json) it returns "" rather than a lossy
 // conversion, per the cross-SDK coercion contract.
 func (f Flag) AsString() string {
+	if f.typ != FlagTypeString {
+		return ""
+	}
 	if s, ok := f.Value().(string); ok {
 		return s
 	}
@@ -153,6 +156,9 @@ func (f Flag) AsString() string {
 // flag type (boolean, string, json) it returns 0 rather than a lossy
 // conversion, per the cross-SDK coercion contract.
 func (f Flag) AsNumber() float64 {
+	if f.typ != FlagTypeNumber {
+		return 0
+	}
 	if n, ok := f.Value().(float64); ok {
 		return n
 	}
