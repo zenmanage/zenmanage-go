@@ -260,3 +260,36 @@ func TestFlagCoercionIgnoresJSONScalars(t *testing.T) {
 		}
 	}
 }
+
+// TestFlagCoercionUsesDeclaredType covers an envelope that holds a value for
+// a different type than the flag declares: the declared type decides.
+func TestFlagCoercionUsesDeclaredType(t *testing.T) {
+	str, num, b := "hello", float64(7), true
+	envelope := func() ValueEnvelope {
+		return ValueEnvelope{Value: struct {
+			Boolean *bool    `json:"boolean,omitempty"`
+			String  *string  `json:"string,omitempty"`
+			Number  *float64 `json:"number,omitempty"`
+			JSON    any      `json:"json,omitempty"`
+		}{Boolean: &b, String: &str, Number: &num}}
+	}
+
+	for _, tc := range []struct {
+		typ        FlagType
+		wantString string
+		wantNumber float64
+	}{
+		{FlagTypeString, "hello", 0},
+		{FlagTypeNumber, "", 7},
+		{FlagTypeBoolean, "", 0},
+		{FlagTypeJSON, "", 0},
+	} {
+		f := Flag{typ: tc.typ, target: Target{Value: envelope()}}
+		if got := f.AsString(); got != tc.wantString {
+			t.Errorf("%s: AsString() = %q, want %q", tc.typ, got, tc.wantString)
+		}
+		if got := f.AsNumber(); got != tc.wantNumber {
+			t.Errorf("%s: AsNumber() = %v, want %v", tc.typ, got, tc.wantNumber)
+		}
+	}
+}

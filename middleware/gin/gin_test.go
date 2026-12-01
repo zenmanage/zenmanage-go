@@ -200,3 +200,29 @@ func TestFlagManagerFromContext_Nil(t *testing.T) {
 		t.Fatal("expected nil when no manager injected")
 	}
 }
+
+func TestGetString_GetNumber_MismatchedTypeReturnZeroValues(t *testing.T) {
+	client := buildPreloadedClient(t)
+
+	router := gin.New()
+	router.Use(ginmiddleware.InjectFlags(client))
+	router.GET("/", func(c *gin.Context) {
+		for _, key := range []string{"feat", "count", "config"} {
+			v, err := ginmiddleware.GetString(c, key, "default")
+			if err != nil || v != "" {
+				t.Errorf("GetString(%s): expected \"\", got %q (err=%v)", key, v, err)
+			}
+		}
+		for _, key := range []string{"feat", "color", "config"} {
+			n, err := ginmiddleware.GetNumber(c, key, 9)
+			if err != nil || n != 0 {
+				t.Errorf("GetNumber(%s): expected 0, got %v (err=%v)", key, n, err)
+			}
+		}
+		if n, err := ginmiddleware.GetNumber(c, "count", 9); err != nil || n != 42 {
+			t.Errorf("GetNumber(count): expected 42, got %v (err=%v)", n, err)
+		}
+	})
+
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+}

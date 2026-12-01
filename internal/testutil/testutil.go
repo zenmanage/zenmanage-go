@@ -17,6 +17,7 @@ import (
 const rulesJSON = `{"version":"1","flags":[` +
 	`{"version":"1","type":"boolean","key":"feat","name":"Feature","target":{"value":{"value":{"boolean":true}}},"rules":[]},` +
 	`{"version":"1","type":"string","key":"color","name":"Color","target":{"value":{"value":{"string":"hello"}}},"rules":[]},` +
+	`{"version":"1","type":"number","key":"count","name":"Count","target":{"value":{"value":{"number":42}}},"rules":[]},` +
 	`{"version":"1","type":"json","key":"config","name":"Config","target":{"value":{"value":{"json":{"mode":"dark"}}}},"rules":[]}` +
 	`]}`
 
