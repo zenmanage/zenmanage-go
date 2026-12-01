@@ -6,9 +6,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	zenmanage "github.com/zenmanage/zenmanage-go"
-	"github.com/zenmanage/zenmanage-go/internal/testutil"
-	"github.com/zenmanage/zenmanage-go/middleware"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
+	"github.com/zenmanage/zenmanage-go/v2/internal/testutil"
+	"github.com/zenmanage/zenmanage-go/v2/middleware"
 )
 
 func TestInjectFlags_NoUserID(t *testing.T) {

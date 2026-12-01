@@ -23,7 +23,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	zenmanage "github.com/zenmanage/zenmanage-go"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
 const flagManagerKey = "zenmanage_flag_manager"

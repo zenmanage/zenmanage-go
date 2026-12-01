@@ -20,7 +20,7 @@ package echomiddleware
 
 import (
 	"github.com/labstack/echo/v4"
-	zenmanage "github.com/zenmanage/zenmanage-go"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
 const flagManagerKey = "zenmanage_flag_manager"

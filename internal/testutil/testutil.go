@@ -1,6 +1,7 @@
 // Package testutil provides test-only helpers shared by the zenmanage-go SDK
-// and its middleware submodules (net/http, gin, echo). It is not part of the
-// public API.
+// and its net/http middleware package. The gin and echo middleware modules
+// keep their own copies, because they cannot import this internal package
+// from outside the /v2 module path. It is not part of the public API.
 package testutil
 
 import (
@@ -9,7 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	zenmanage "github.com/zenmanage/zenmanage-go"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
 const rulesJSON = `{"version":"1","flags":[` +

@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	zenmanage "github.com/zenmanage/zenmanage-go"
-	"github.com/zenmanage/zenmanage-go/internal/testutil"
 	ginmiddleware "github.com/zenmanage/zenmanage-go/middleware/gin"
+	"github.com/zenmanage/zenmanage-go/middleware/gin/internal/testutil"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
 func newTestContext(req *http.Request) (*gin.Context, *httptest.ResponseRecorder) {

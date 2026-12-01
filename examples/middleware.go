@@ -6,8 +6,8 @@ import (
 	"log"
 	"net/http"
 
-	zenmanage "github.com/zenmanage/zenmanage-go"
-	"github.com/zenmanage/zenmanage-go/middleware"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
+	"github.com/zenmanage/zenmanage-go/v2/middleware"
 )
 
 // Middleware demonstrates how to integrate Zenmanage feature flags into a

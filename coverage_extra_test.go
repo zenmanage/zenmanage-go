@@ -242,7 +242,7 @@ func TestFlagAllAccessors(t *testing.T) {
 func TestFlagNilValues(t *testing.T) {
 	// flags with nil value pointers should return zero values
 	fb := Flag{typ: FlagTypeBoolean}
-	if fb.AsBool() || fb.AsNumber() != 0 || fb.AsString() != "false" {
+	if fb.AsBool() || fb.AsNumber() != 0 || fb.AsString() != "" {
 		t.Fatalf("expected false defaults")
 	}
 	fn := Flag{typ: FlagTypeNumber}

@@ -3,7 +3,7 @@ package examples
 import (
 	"context"
 
-	"github.com/zenmanage/zenmanage-go"
+	"github.com/zenmanage/zenmanage-go/v2"
 )
 
 // ContextBasedFlags demonstrates attribute-driven targeting.

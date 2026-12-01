@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/labstack/echo/v4"
-	zenmanage "github.com/zenmanage/zenmanage-go"
-	"github.com/zenmanage/zenmanage-go/internal/testutil"
 	echomiddleware "github.com/zenmanage/zenmanage-go/middleware/echo"
+	"github.com/zenmanage/zenmanage-go/middleware/echo/internal/testutil"
+	zenmanage "github.com/zenmanage/zenmanage-go/v2"
 )
 
 func newTestContext(e *echo.Echo, req *http.Request) (echo.Context, *httptest.ResponseRecorder) {
