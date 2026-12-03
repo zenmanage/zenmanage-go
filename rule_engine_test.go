@@ -227,6 +227,19 @@ func TestOtherComparersOnContextRulesNeedAnApplicableTarget(t *testing.T) {
 	}
 }
 
+func TestContextTargetsBesideAnUnreadableEntry(t *testing.T) {
+	const targets = `[{"identifier":"alice","type":"user"},{"identifier":"bob","type":5},null]`
+
+	for comparer, listed := range map[string]bool{"equal": true, "in": true, "notequal": false, "notin": false} {
+		t.Run(comparer, func(t *testing.T) {
+			condition := ruleFromJSON(t, `{"selector":"context","comparer":"`+comparer+`","values":`+targets+`}`)
+			assertCondition(t, condition, SingleContext("user", "alice", ""), listed)
+			// The unreadable type doesn't make bob a target of every type.
+			assertCondition(t, condition, SingleContext("user", "bob", ""), !listed)
+		})
+	}
+}
+
 func TestSegmentRules(t *testing.T) {
 	const members = `[{"identifier":"alice","type":"user"},{"identifier":"bob","type":null}]`
 
@@ -246,6 +259,7 @@ func TestSegmentRules(t *testing.T) {
 		{"unreadable list", `[7]`, "user", "alice", false, false},
 		{"entry without identifier", `[{"id":"alice"}]`, "user", "alice", false, false},
 		{"partly unreadable list", `[{"identifier":"bob"},null]`, "user", "alice", false, false},
+		{"member with an unreadable type", `[{"identifier":"alice","type":5}]`, "user", "alice", false, false},
 	}
 
 	for _, tc := range cases {

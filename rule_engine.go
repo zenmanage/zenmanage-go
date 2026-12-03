@@ -127,7 +127,7 @@ func containsContext(targets []RuleContextTarget, context Context) bool {
 
 // extractContextTargets returns the readable targets in value. complete is false
 // when value is not a target or a list of targets, or when any entry in the list
-// has no string identifier.
+// has no string identifier or has a type that is neither a string nor null.
 func extractContextTargets(value any) (targets []RuleContextTarget, complete bool) {
 	var items []any
 	switch v := value.(type) {
@@ -147,6 +147,11 @@ func extractContextTargets(value any) (targets []RuleContextTarget, complete boo
 			continue
 		}
 		if _, ok := m["identifier"].(string); !ok {
+			complete = false
+			continue
+		}
+		// An unreadable type must not widen the target to every type.
+		if _, ok := m["type"].(string); !ok && m["type"] != nil {
 			complete = false
 			continue
 		}
