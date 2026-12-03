@@ -91,6 +91,12 @@ func (rc *RuleCondition) UnmarshalJSON(data []byte) error {
 				rc.Attribute = *raw.SelectorSubtype
 			}
 		}
+		// Leave Value nil when the payload has no list at all, so that it
+		// isn't mistaken for an empty segment.
+		rc.Value = nil
+		if raw.Values == nil {
+			return nil
+		}
 		values := make([]any, 0, len(raw.Values))
 		for _, v := range raw.Values {
 			var parsed any
