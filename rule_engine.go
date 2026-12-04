@@ -3,6 +3,7 @@ package zenmanage
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -52,14 +53,7 @@ func (e *RuleEngine) matchesCondition(condition RuleCondition, context Context) 
 	op := normalizeOperator(condition.Operator)
 
 	if condition.Attribute == "context" || condition.Attribute == "segment" {
-		matched, err := matchContextTarget(condition.Value, context)
-		if err != nil {
-			return false, err
-		}
-		if op == "notequal" || op == "notin" {
-			return !matched, nil
-		}
-		return matched, nil
+		return matchTargetCondition(condition.Attribute, op, condition.Value, context), nil
 	}
 
 	attr, ok := context.GetAttribute(condition.Attribute)
@@ -72,6 +66,8 @@ func (e *RuleEngine) matchesCondition(condition RuleCondition, context Context) 
 		}
 	}
 
+	// candidate is what gt, gte, lt, lte, isnull and notnull compare. The other
+	// comparers consider every value.
 	candidate := attr.Values[0].Value
 	all := make([]string, 0, len(attr.Values))
 	for _, v := range attr.Values {
@@ -88,46 +84,82 @@ func normalizeOperator(op string) string {
 	return op
 }
 
-func matchContextTarget(value any, context Context) (bool, error) {
+// matchTargetCondition evaluates a context or segment condition. The values of
+// a context condition are the targets it lists, and the values of a segment
+// condition are the segment's members.
+//
+// A context without an identifier never matches, and neither does a condition
+// whose list is missing. notequal and notin are otherwise the exact opposite of
+// equal and in, including when no entry applies to the context's type. Any other
+// comparer matches when the context is listed. A segment can be empty, so
+// notequal and notin then match, but a context condition with no readable target
+// matches nothing. A segment with any unreadable member matches nothing.
+func matchTargetCondition(selector, op string, value any, context Context) bool {
 	if context.Identifier() == "" {
-		return false, nil
+		return false
 	}
-	targets := extractContextTargets(value)
-	if len(targets) == 0 {
-		return false, nil
+	targets, complete := extractContextTargets(value)
+	if selector == "segment" {
+		if !complete {
+			return false
+		}
+	} else if len(targets) == 0 {
+		return false
 	}
+	listed := containsContext(targets, context)
+	if op == "notequal" || op == "notin" {
+		return !listed
+	}
+	return listed
+}
+
+func containsContext(targets []RuleContextTarget, context Context) bool {
 	for _, target := range targets {
 		if target.Identifier != context.Identifier() {
 			continue
 		}
 		if target.Type == nil || *target.Type == "" || *target.Type == context.Type() {
-			return true, nil
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
-func extractContextTargets(value any) []RuleContextTarget {
-	result := []RuleContextTarget{}
+// extractContextTargets returns the readable targets in value. complete is false
+// when value is not a target or a list of targets, or when any entry in the list
+// has no string identifier or has a type that is neither a string nor null.
+func extractContextTargets(value any) (targets []RuleContextTarget, complete bool) {
+	var items []any
 	switch v := value.(type) {
 	case map[string]any:
-		t := toContextTarget(v)
-		if t.Identifier != "" {
-			result = append(result, t)
-		}
+		items = []any{v}
 	case []any:
-		for _, item := range v {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			t := toContextTarget(m)
-			if t.Identifier != "" {
-				result = append(result, t)
-			}
+		items = v
+	default:
+		return nil, false
+	}
+
+	complete = true
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			complete = false
+			continue
+		}
+		if _, ok := m["identifier"].(string); !ok {
+			complete = false
+			continue
+		}
+		// An unreadable type must not widen the target to every type.
+		if _, ok := m["type"].(string); !ok && m["type"] != nil {
+			complete = false
+			continue
+		}
+		if t := toContextTarget(m); t.Identifier != "" {
+			targets = append(targets, t)
 		}
 	}
-	return result
+	return targets, complete
 }
 
 func toContextTarget(m map[string]any) RuleContextTarget {
@@ -144,9 +176,14 @@ func toContextTarget(m map[string]any) RuleContextTarget {
 func applyOperator(op, candidate string, allValues []string, rawValue any) (bool, error) {
 	switch op {
 	case "equal":
-		return candidate == asString(rawValue), nil
+		// A rule with no values keeps comparing only the first value.
+		if !hasRuleValue(rawValue) {
+			return candidate == "", nil
+		}
+		return slices.Contains(allValues, asString(rawValue)), nil
 	case "notequal":
-		return candidate != asString(rawValue), nil
+		ok, _ := applyOperator("equal", candidate, allValues, rawValue)
+		return !ok, nil
 	case "in":
 		targets := asStringSlice(rawValue)
 		for _, value := range allValues {
@@ -221,9 +258,26 @@ func applyOperator(op, candidate string, allValues []string, rawValue any) (bool
 		if err != nil {
 			return false, &EvaluationError{Message: "invalid regex: " + err.Error()}
 		}
-		return rx.MatchString(candidate), nil
+		// A rule with no values keeps matching against the first value only.
+		if !hasRuleValue(rawValue) {
+			return rx.MatchString(candidate), nil
+		}
+		return slices.ContainsFunc(allValues, rx.MatchString), nil
 	default:
 		return false, &EvaluationError{Message: fmt.Sprintf("unsupported operator: %s", op)}
+	}
+}
+
+func hasRuleValue(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case []any:
+		return len(x) > 0
+	case []string:
+		return len(x) > 0
+	default:
+		return true
 	}
 }
 

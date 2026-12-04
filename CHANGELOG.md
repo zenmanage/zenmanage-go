@@ -14,6 +14,14 @@ The format follows Keep a Changelog and Semantic Versioning.
 - `middleware/gin` now requires Go 1.26.11 or newer (was 1.25.12). The indirect `golang.org/x` modules moved to `crypto` v0.59.0, `net` v0.63.0, `sys` v0.50.0 and `text` v0.44.0, which clear the reported vulnerabilities in the previous versions and require Go 1.26. No changes to the middleware's API or behavior. The root module is unchanged (ZEN-2220).
 - `middleware/echo` now requires Go 1.26.11 or newer (was 1.25.12). `github.com/labstack/echo/v4` moved from v4.12.0 to v4.16.5, which requires Go 1.26, and the indirect `golang.org/x` modules moved to the same versions as `middleware/gin`. No changes to the middleware's API or behavior. The root module still supports Go 1.25 (ZEN-2219).
 
+### Fixed
+
+- Negated targeting rules are now the exact opposite of their positive form whenever there is something to compare. Some flags will evaluate differently after upgrading (ZEN-2318):
+  - On attributes with several values, `equal` and `regex` now match when any value satisfies them, and `notequal` matches only when none equals the rule's value. They used to look at the first value only.
+  - `context` and `segment` rules never match a context without an identifier, which includes evaluating with no context at all. `notequal` and `notin` used to match it.
+  - A `context` rule with a missing or empty target list matches nothing. `notequal` and `notin` used to match every context.
+  - A `segment` rule whose member list is missing or can't be read, including a list with any unreadable entry, matches nothing. An empty list (`[]`) is still an empty segment, so `notequal` and `notin` match every context with an identifier.
+
 ## [middleware/gin 1.1.2] - 2026-11-21
 
 ### Changed
