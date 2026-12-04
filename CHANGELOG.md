@@ -4,15 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning.
 
-## [Unreleased]
+## [2.0.0] - 2026-12-04
 
 ### Changed
 
-- **Breaking:** the module path is now `github.com/zenmanage/zenmanage-go/v2`. Update your imports and run `go get github.com/zenmanage/zenmanage-go/v2`. This is a Go requirement for any major version above 1; the API is otherwise unchanged (ZEN-2295).
-- **Breaking:** the `middleware/gin` and `middleware/echo` modules move to `github.com/zenmanage/zenmanage-go/middleware/gin/v2` and `github.com/zenmanage/zenmanage-go/middleware/echo/v2`. Their exported functions now take types from the `/v2` root module, so a client built with the v1 root can't be passed to them. Update both imports together. The `middleware` package inside the root module moves with the root, to `github.com/zenmanage/zenmanage-go/v2/middleware` (ZEN-2295).
-- **Breaking:** `Flag.AsString()` now returns `""` for boolean, number and json flags, and `Flag.AsNumber()` now returns `0` for boolean, string and json flags. Before, `AsString()` converted booleans and numbers (`true` became `"true"`, `42` became `"42"`) and `AsNumber()` converted booleans and numeric strings (`true` became `1`, `"42"` became `42`). The accessors now match the cross-SDK coercion table: only the accessor for the flag's own type returns its value. The `GetString` and `GetNumber` helpers on `Zenmanage` and in the `middleware`, `middleware/gin` and `middleware/echo` packages change with them, so `GetString` on a number flag returns `""`. To keep the old output, convert yourself, for example `strconv.FormatFloat(flag.AsNumber(), 'f', -1, 64)` for a number flag or `strconv.FormatBool(flag.AsBool())` for a boolean one (ZEN-2295).
-- `middleware/gin` now requires Go 1.26.11 or newer (was 1.25.12). The indirect `golang.org/x` modules moved to `crypto` v0.59.0, `net` v0.63.0, `sys` v0.50.0 and `text` v0.44.0, which clear the reported vulnerabilities in the previous versions and require Go 1.26. No changes to the middleware's API or behavior. The root module is unchanged (ZEN-2220).
-- `middleware/echo` now requires Go 1.26.11 or newer (was 1.25.12). `github.com/labstack/echo/v4` moved from v4.12.0 to v4.16.5, which requires Go 1.26, and the indirect `golang.org/x` modules moved to the same versions as `middleware/gin`. No changes to the middleware's API or behavior. The root module still supports Go 1.25 (ZEN-2219).
+- **Breaking:** the module path is now `github.com/zenmanage/zenmanage-go/v2`. Update your imports and run `go get github.com/zenmanage/zenmanage-go/v2`. This is a Go requirement for any major version above 1; the exported API is otherwise unchanged. The `middleware` package inside this module moves with it, to `github.com/zenmanage/zenmanage-go/v2/middleware` (ZEN-2295).
+- **Breaking:** `Flag.AsString()` now returns `""` for boolean, number and json flags, and `Flag.AsNumber()` now returns `0` for boolean, string and json flags. Before, `AsString()` converted booleans and numbers (`true` became `"true"`, `42` became `"42"`) and `AsNumber()` converted booleans and numeric strings (`true` became `1`, `"42"` became `42`). The accessors now match the cross-SDK coercion table: only the accessor for the flag's own type returns its value. The `GetString` and `GetNumber` helpers on `Zenmanage` and in the `middleware` package change with them, so `GetString` on a number flag returns `""`. To keep the old output, convert yourself, for example `strconv.FormatFloat(flag.AsNumber(), 'f', -1, 64)` for a number flag or `strconv.FormatBool(flag.AsBool())` for a boolean one (ZEN-2295).
 
 ### Fixed
 
@@ -21,6 +18,30 @@ The format follows Keep a Changelog and Semantic Versioning.
   - `context` and `segment` rules never match a context without an identifier, which includes evaluating with no context at all. `notequal` and `notin` used to match it.
   - A `context` rule with a missing or empty target list matches nothing. `notequal` and `notin` used to match every context.
   - A `segment` rule whose member list is missing or can't be read, including a list with any unreadable entry, matches nothing. An empty list (`[]`) is still an empty segment, so `notequal` and `notin` match every context with an identifier.
+
+## [middleware/gin 2.0.0] - 2026-12-04
+
+### Changed
+
+- **Breaking:** the module path is now `github.com/zenmanage/zenmanage-go/middleware/gin/v2` and the module depends on `github.com/zenmanage/zenmanage-go/v2`. Its exported functions take types from the `/v2` root module, so a client built with the v1 root can't be passed to them. Update both imports together (ZEN-2295).
+- **Breaking:** `GetString` returns `""` for a non-string flag and `GetNumber` returns `0` for a non-number flag (ZEN-2295).
+- **Breaking:** requires Go 1.26.11 or newer (was 1.25.12). The indirect `golang.org/x` modules moved to `crypto` v0.59.0, `net` v0.63.0, `sys` v0.50.0 and `text` v0.44.0, which clear the reported vulnerabilities in the previous versions and require Go 1.26 (ZEN-2220).
+
+### Fixed
+
+- Includes the targeting rule fixes listed under [2.0.0]. Some flags will evaluate differently after upgrading (ZEN-2318).
+
+## [middleware/echo 2.0.0] - 2026-12-04
+
+### Changed
+
+- **Breaking:** the module path is now `github.com/zenmanage/zenmanage-go/middleware/echo/v2` and the module depends on `github.com/zenmanage/zenmanage-go/v2`. Its exported functions take types from the `/v2` root module, so a client built with the v1 root can't be passed to them. Update both imports together (ZEN-2295).
+- **Breaking:** `GetString` returns `""` for a non-string flag and `GetNumber` returns `0` for a non-number flag (ZEN-2295).
+- **Breaking:** requires Go 1.26.11 or newer (was 1.25.12). `github.com/labstack/echo/v4` moved from v4.12.0 to v4.16.6, which requires Go 1.26, and the indirect `golang.org/x` modules moved to `crypto` v0.59.0, `net` v0.63.0, `sys` v0.50.0 and `text` v0.44.0 (ZEN-2219).
+
+### Fixed
+
+- Includes the targeting rule fixes listed under [2.0.0]. Some flags will evaluate differently after upgrading (ZEN-2318).
 
 ## [middleware/gin 1.1.2] - 2026-11-21
 
