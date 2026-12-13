@@ -3,6 +3,7 @@ package zenmanage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -220,6 +221,117 @@ func TestAPIClientRetriesServerErrors(t *testing.T) {
 	}
 	if attempts.Load() != 3 {
 		t.Fatalf("expected three attempts, got %d", attempts.Load())
+	}
+}
+
+// statusClient returns a client for a test server that answers each request
+// with the status respond returns for its 1-based position. A 200 serves the
+// metadata or the rules, whichever was asked for.
+func statusClient(t *testing.T, respond func(position int32) int) (*APIClient, *atomic.Int32) {
+	t.Helper()
+	requests := &atomic.Int32{}
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status := respond(requests.Add(1)); status != http.StatusOK {
+			w.WriteHeader(status)
+			return
+		}
+		if r.URL.Path == "/rules.json" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"version": "1", "flags": []any{}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]string{"cdn": server.URL, "path": "/rules.json"},
+		})
+	}))
+	t.Cleanup(server.Close)
+
+	cfg, err := NewConfigBuilder().
+		WithEnvironmentToken("srv_token").
+		WithAPIEndpoint(server.URL).
+		WithHTTPClient(server.Client()).
+		WithUsageReporting(true).
+		Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewAPIClient(cfg), requests
+}
+
+func requireFetchStatus(t *testing.T, err error, status int) {
+	t.Helper()
+	var fetchErr *FetchRulesError
+	if !errors.As(err, &fetchErr) || fetchErr.StatusCode != status {
+		t.Fatalf("expected FetchRulesError with status %d, got %v", status, err)
+	}
+}
+
+func TestAPIClientRetriesRateLimitOnBothRulesRequests(t *testing.T) {
+	client, requests := statusClient(t, func(position int32) int {
+		if position == 1 || position == 3 {
+			return http.StatusTooManyRequests
+		}
+		return http.StatusOK
+	})
+
+	if _, err := client.FetchRules(context.Background()); err != nil {
+		t.Fatalf("expected the retries to succeed: %v", err)
+	}
+	if requests.Load() != 4 {
+		t.Fatalf("expected four requests, got %d", requests.Load())
+	}
+}
+
+func TestAPIClientGivesUpOnRateLimitAfterThreeAttempts(t *testing.T) {
+	t.Run("metadata", func(t *testing.T) {
+		client, requests := statusClient(t, func(int32) int { return http.StatusTooManyRequests })
+
+		_, err := client.FetchRules(context.Background())
+
+		requireFetchStatus(t, err, http.StatusTooManyRequests)
+		if requests.Load() != 3 {
+			t.Fatalf("expected three attempts, got %d", requests.Load())
+		}
+	})
+
+	t.Run("rules file", func(t *testing.T) {
+		client, requests := statusClient(t, func(position int32) int {
+			if position == 1 {
+				return http.StatusOK
+			}
+			return http.StatusTooManyRequests
+		})
+
+		_, err := client.FetchRules(context.Background())
+
+		requireFetchStatus(t, err, http.StatusTooManyRequests)
+		if requests.Load() != 4 {
+			t.Fatalf("expected one metadata request and three rules requests, got %d", requests.Load())
+		}
+	})
+}
+
+func TestAPIClientDoesNotRetryRejectedRulesRequests(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound} {
+		client, requests := statusClient(t, func(int32) int { return status })
+
+		_, err := client.FetchRules(context.Background())
+
+		requireFetchStatus(t, err, status)
+		if requests.Load() != 1 {
+			t.Fatalf("status %d: expected one attempt, got %d", status, requests.Load())
+		}
+	}
+}
+
+func TestAPIClientReportUsageDoesNotRetryRateLimit(t *testing.T) {
+	client, requests := statusClient(t, func(int32) int { return http.StatusTooManyRequests })
+
+	err := client.ReportUsage(context.Background(), "flag", nil, nil)
+
+	requireFetchStatus(t, err, http.StatusTooManyRequests)
+	if requests.Load() != 1 {
+		t.Fatalf("expected one attempt, got %d", requests.Load())
 	}
 }
 

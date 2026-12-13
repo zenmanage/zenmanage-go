@@ -45,7 +45,7 @@ type metadataResponse struct {
 // FetchRules fetches the full rules payload from API/CDN.
 func (c *APIClient) FetchRules(ctx context.Context) (RulesResponse, error) {
 	metaURL := c.apiEndpoint + "/v1/flag-json"
-	body, status, err := c.doRequestWithRetry(ctx, http.MethodGet, metaURL, nil, nil, true)
+	body, status, err := c.doRequestWithRetry(ctx, http.MethodGet, metaURL, nil, nil, true, true)
 	if err != nil {
 		return RulesResponse{}, err
 	}
@@ -62,7 +62,7 @@ func (c *APIClient) FetchRules(ctx context.Context) (RulesResponse, error) {
 	}
 
 	rulesURL := strings.TrimRight(meta.Data.CDN, "/") + "/" + strings.TrimLeft(meta.Data.Path, "/")
-	rulesBody, status, err := c.doRequestWithRetry(ctx, http.MethodGet, rulesURL, nil, nil, false)
+	rulesBody, status, err := c.doRequestWithRetry(ctx, http.MethodGet, rulesURL, nil, nil, false, true)
 	if err != nil {
 		return RulesResponse{}, err
 	}
@@ -104,7 +104,8 @@ func (c *APIClient) ReportUsage(ctx context.Context, key string, contextData *Co
 		}
 	}
 
-	_, status, err := c.doRequestWithRetry(ctx, http.MethodPost, url, []byte("{}"), headers, true)
+	// A rate-limited report isn't retried: that would add to the load.
+	_, status, err := c.doRequestWithRetry(ctx, http.MethodPost, url, []byte("{}"), headers, true, false)
 	if err != nil {
 		return err
 	}
@@ -114,7 +115,10 @@ func (c *APIClient) ReportUsage(ctx context.Context, key string, contextData *Co
 	return nil
 }
 
-func (c *APIClient) doRequestWithRetry(ctx context.Context, method, url string, body []byte, headers map[string]string, withAuth bool) ([]byte, int, error) {
+// doRequestWithRetry sends a request up to three times, waiting 100ms and then
+// 200ms. Network errors and 5xx responses are retried, as are 429 responses
+// when retryRateLimit is set. Any other response is returned as it is.
+func (c *APIClient) doRequestWithRetry(ctx context.Context, method, url string, body []byte, headers map[string]string, withAuth, retryRateLimit bool) ([]byte, int, error) {
 	var lastErr error
 	var lastStatus int
 
@@ -160,6 +164,10 @@ func (c *APIClient) doRequestWithRetry(ctx context.Context, method, url string, 
 		lastStatus = resp.StatusCode
 		if resp.StatusCode >= 500 {
 			lastErr = &FetchRulesError{Message: "server error", StatusCode: resp.StatusCode}
+			continue
+		}
+		if retryRateLimit && resp.StatusCode == http.StatusTooManyRequests {
+			lastErr = &FetchRulesError{Message: "rate limited", StatusCode: resp.StatusCode}
 			continue
 		}
 		return respBody, resp.StatusCode, nil
