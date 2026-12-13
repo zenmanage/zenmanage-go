@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- A rules request that answers 429 (rate limited) is now tried up to 3 times, as server errors and failed connections already were. Before, the first 429 gave the app its saved rules or the defaults. Usage reports are not retried on a 429 (ZEN-2548).
+
 ## [2.0.0] - 2026-12-04
 
 ### Changed
