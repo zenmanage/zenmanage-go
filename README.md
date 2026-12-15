@@ -180,7 +180,7 @@ err := client.Flags().ReportUsage(context.Background(), "new-dashboard", false)
 
 One odd entry in the rules file doesn't affect the other flags:
 
-- A rule with a comparer this release doesn't know doesn't match, negated or not. The rules after it still apply, otherwise the flag's normal value is served.
+- A rule with a comparer this release doesn't know doesn't match, negated or not. The same goes for a rule with no value of the flag's type. The rules after it still apply, otherwise the flag's normal value is served.
 - A flag with no value, or of a type this release doesn't know, is treated as missing: `Single` serves your default and `All` leaves it out. A flag whose only value is in a rollout is still served to contexts inside the rollout.
 - A rollout percentage below 0 means nobody, and above 100 means everyone with an identifier.
 

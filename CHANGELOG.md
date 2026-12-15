@@ -10,6 +10,7 @@ The format follows Keep a Changelog and Semantic Versioning.
 
 - A targeting rule with a comparer the SDK doesn't know now doesn't match, negated or not, and the rules after it still apply. Before, `Single()` returned `EvaluationError: unsupported operator` even when you gave a default, and `All()` returned it instead of any flags (ZEN-2614).
 - A `context` or `segment` rule with a comparer other than `equal`, `notequal`, `in` or `notin` now matches nothing. Before, it matched every listed context (ZEN-2614).
+- A matching rule with no value of the flag's type is now passed over, so the rules after it apply, otherwise the flag's normal value. Before, it was served as an empty value (ZEN-2615).
 - A flag with no value in the rules file is now treated as missing: `Single()` serves your default and `All()` leaves it out. Before, it was served as an empty value (`""`, `0` or `false`). A flag whose only value is rolling out still serves that value to contexts inside the rollout; contexts outside it used to get the empty value too (ZEN-2615).
 - One flag with `"target": []`, which the API sends for a flag with no published value, no longer makes the whole rules file fail to load. Before, every flag then served its default and `All()` returned an error (ZEN-2616).
 

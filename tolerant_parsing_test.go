@@ -81,6 +81,30 @@ func TestUnknownComparerRuleDoesNotMatch(t *testing.T) {
 	}
 }
 
+func TestRuleWithoutAValueIsSkipped(t *testing.T) {
+	const criteria = `"criteria":{"selector":"context","comparer":"equal","values":[{"identifier":"alice"}]}`
+	values := map[string]string{
+		"no value":              ``,
+		"empty envelope":        `,"value":{"value":{}}`,
+		"value of another type": `,"value":{"value":{"boolean":true}}`,
+	}
+
+	for name, value := range values {
+		t.Run(name, func(t *testing.T) {
+			odd := `{` + criteria + value + `}`
+			next := `{` + criteria + `,"value":{"value":{"string":"second"}}}`
+			flag := func(rules string) string {
+				return `{"version":"1","type":"string","key":"ruled","name":"Ruled",` +
+					`"target":{"value":{"value":{"string":"base"}}},"rules":[` + rules + `]}`
+			}
+			alice := SingleContext("user", "alice", "")
+
+			assertString(t, managerWithRules(t, flag(odd+","+next), alice), "ruled", "second")
+			assertString(t, managerWithRules(t, flag(odd), alice), "ruled", "base")
+		})
+	}
+}
+
 func TestFlagWithoutAValueIsMissing(t *testing.T) {
 	targets := map[string]string{
 		"no target":                ``,

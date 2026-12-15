@@ -240,7 +240,7 @@ func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, err
 		if ctx != nil {
 			contextValue = *ctx
 		}
-		ruleValue, err := m.ruleEngine.Evaluate(activeRules, contextValue)
+		ruleValue, err := m.ruleEngine.Evaluate(rulesWithValue(activeRules, data.Type), contextValue)
 		if err != nil {
 			return Flag{}, false, err
 		}
@@ -250,6 +250,18 @@ func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, err
 	}
 
 	return newFlag(data, activeTarget, activeRules), true, nil
+}
+
+// rulesWithValue returns the rules that have a value of the flag's type to
+// serve. Any other rule is passed over, so that the rules after it still apply.
+func rulesWithValue(rules []Rule, t FlagType) []Rule {
+	usable := make([]Rule, 0, len(rules))
+	for _, rule := range rules {
+		if rule.Value.hasValueOf(t) {
+			usable = append(usable, rule)
+		}
+	}
+	return usable
 }
 
 // warnFlagWithoutValue logs once per flag key that a flag was skipped because
