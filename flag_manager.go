@@ -43,43 +43,43 @@ type FlagManager struct {
 	context  *Context
 	defaults *DefaultsCollection
 
-	// warnedTypes tracks which unrecognized FlagType values have already
-	// been logged, so a flag type this SDK release doesn't know about
-	// (e.g. "json") produces one warning, not one per lookup/evaluation.
-	// It's a pointer shared across every clone derived from the same root
-	// manager (via WithContext/WithDefaults) so the convenience methods on
-	// Zenmanage, which clone a fresh FlagManager per call, still dedupe.
-	warnedTypes *sync.Map
+	// warned tracks which skipped flags have already been logged: unrecognized
+	// FlagType values ("type:") and keys of flags with no value ("value:"), so
+	// each produces one warning, not one per lookup/evaluation. It's a pointer
+	// shared across every clone derived from the same root manager (via
+	// WithContext/WithDefaults) so the convenience methods on Zenmanage, which
+	// clone a fresh FlagManager per call, still dedupe.
+	warned *sync.Map
 }
 
 // NewFlagManager creates a flag manager.
 func NewFlagManager(apiClient *APIClient, cache Cache, ruleEngine *RuleEngine, cacheTTL time.Duration, logger Logger) *FlagManager {
 	return &FlagManager{
-		apiClient:   apiClient,
-		cache:       cache,
-		ruleEngine:  ruleEngine,
-		cacheTTL:    cacheTTL,
-		logger:      logger,
-		warnedTypes: &sync.Map{},
+		apiClient:  apiClient,
+		cache:      cache,
+		ruleEngine: ruleEngine,
+		cacheTTL:   cacheTTL,
+		logger:     logger,
+		warned:     &sync.Map{},
 	}
 }
 
 // clone builds a new flag manager sharing the receiver's dependencies,
-// warned-types dedup state, and cached rules. It's the shared base for
+// warning dedup state, and cached rules. It's the shared base for
 // WithContext/WithDefaults, which are called on every request in typical
 // per-request middleware usage, so unlike NewFlagManager it doesn't
-// allocate a fresh warnedTypes map just to immediately replace it.
+// allocate a fresh warned map just to immediately replace it.
 func (m *FlagManager) clone() *FlagManager {
 	m.mu.RLock()
 	rules := m.rules
 	m.mu.RUnlock()
 	clone := &FlagManager{
-		apiClient:   m.apiClient,
-		cache:       m.cache,
-		ruleEngine:  m.ruleEngine,
-		cacheTTL:    m.cacheTTL,
-		logger:      m.logger,
-		warnedTypes: m.warnedTypes,
+		apiClient:  m.apiClient,
+		cache:      m.cache,
+		ruleEngine: m.ruleEngine,
+		cacheTTL:   m.cacheTTL,
+		logger:     m.logger,
+		warned:     m.warned,
 	}
 	clone.rules = rules
 	return clone
@@ -124,11 +124,13 @@ func (m *FlagManager) All(ctx context.Context) ([]Flag, error) {
 			m.warnUnknownFlagType(f.Key, f.Type)
 			continue
 		}
-		flag, err := m.evaluateFlag(f, contextValue)
+		flag, ok, err := m.evaluateFlag(f, contextValue)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, flag)
+		if ok {
+			out = append(out, flag)
+		}
 	}
 	return out, nil
 }
@@ -146,12 +148,15 @@ func (m *FlagManager) Single(ctx context.Context, key string, inlineDefault ...a
 			// garbage result for an unrecognized type.
 			m.warnUnknownFlagType(f.Key, f.Type)
 		} else {
-			flag, err := m.evaluateFlag(f, contextValue)
+			flag, ok, err := m.evaluateFlag(f, contextValue)
 			if err != nil {
 				return Flag{}, err
 			}
-			m.reportUsageAsync(key, contextValue, m.resolveEffectiveDefault(key, inlineDefault...))
-			return flag, nil
+			// A flag with no value for this context is a missing flag.
+			if ok {
+				m.reportUsageAsync(key, contextValue, m.resolveEffectiveDefault(key, inlineDefault...))
+				return flag, nil
+			}
 		}
 	}
 
@@ -203,15 +208,31 @@ func (m *FlagManager) getContext() *Context {
 	return &ctx
 }
 
-func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, error) {
+// evaluateFlag resolves the value of a flag for a context. The second result is
+// false when the flag has no value to serve that context, and is then to be
+// treated as missing: the rules file has no usable target for it, or its only
+// value is in a rollout that the context is outside of.
+func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, error) {
 	activeTarget := data.Target
 	activeRules := data.Rules
 
-	if data.Rollout != nil && ctx != nil && ctx.Identifier() != "" {
-		if IsInBucket(data.Rollout.Salt, ctx.Identifier(), data.Rollout.Percentage) {
-			activeTarget = data.Rollout.Target
-			activeRules = data.Rollout.Rules
+	// A rollout with no value of its own is ignored, rules and all.
+	rollout := data.Rollout
+	if rollout != nil && !rollout.Target.Value.hasValueOf(data.Type) {
+		rollout = nil
+	}
+	if rollout != nil && ctx != nil && ctx.Identifier() != "" {
+		if IsInBucket(rollout.Salt, ctx.Identifier(), rollout.Percentage) {
+			activeTarget = rollout.Target
+			activeRules = rollout.Rules
 		}
+	}
+
+	if !activeTarget.Value.hasValueOf(data.Type) {
+		if rollout == nil {
+			m.warnFlagWithoutValue(data.Key)
+		}
+		return Flag{}, false, nil
 	}
 
 	if len(activeRules) > 0 {
@@ -221,14 +242,23 @@ func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, error) {
 		}
 		ruleValue, err := m.ruleEngine.Evaluate(activeRules, contextValue)
 		if err != nil {
-			return Flag{}, err
+			return Flag{}, false, err
 		}
 		if ruleValue != nil {
 			activeTarget.Value = *ruleValue
 		}
 	}
 
-	return newFlag(data, activeTarget, activeRules), nil
+	return newFlag(data, activeTarget, activeRules), true, nil
+}
+
+// warnFlagWithoutValue logs once per flag key that a flag was skipped because
+// the rules file has no value for it.
+func (m *FlagManager) warnFlagWithoutValue(key string) {
+	if _, alreadyWarned := m.warned.LoadOrStore("value:"+key, true); alreadyWarned {
+		return
+	}
+	m.logger.Warn("skipping flag with no value; falling back to the caller's default", map[string]any{"flag": key})
 }
 
 // loadRulesOrFallBackToDefaults loads the current rules, but — unlike
@@ -293,7 +323,7 @@ func (m *FlagManager) loadRules(ctx context.Context) (*flagIndex, error) {
 // WithContext/WithDefaults) that a flag was skipped because this SDK
 // release doesn't know its type.
 func (m *FlagManager) warnUnknownFlagType(key string, flagType FlagType) {
-	if _, alreadyWarned := m.warnedTypes.LoadOrStore(string(flagType), true); alreadyWarned {
+	if _, alreadyWarned := m.warned.LoadOrStore("type:"+string(flagType), true); alreadyWarned {
 		return
 	}
 	m.logger.Warn("skipping flag with unrecognized type; falling back to the caller's default", map[string]any{

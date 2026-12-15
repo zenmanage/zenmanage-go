@@ -1,6 +1,9 @@
 package zenmanage
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
 // FlagType is the primitive type for a flag.
 type FlagType string
@@ -134,6 +137,22 @@ type ValueEnvelope struct {
 	} `json:"value"`
 }
 
+// hasValueOf reports whether the envelope holds a value of the given type.
+func (v ValueEnvelope) hasValueOf(t FlagType) bool {
+	switch t {
+	case FlagTypeBoolean:
+		return v.Value.Boolean != nil
+	case FlagTypeString:
+		return v.Value.String != nil
+	case FlagTypeNumber:
+		return v.Value.Number != nil
+	case FlagTypeJSON:
+		return v.Value.JSON != nil
+	default:
+		return false
+	}
+}
+
 // Target contains a value payload and metadata.
 type Target struct {
 	Version     string        `json:"version,omitempty"`
@@ -141,6 +160,19 @@ type Target struct {
 	PublishedAt string        `json:"published_at,omitempty"`
 	ScheduledAt string        `json:"scheduled_at,omitempty"`
 	Value       ValueEnvelope `json:"value"`
+}
+
+// UnmarshalJSON reads a target. The API sends an empty array in place of the
+// target of a flag with no published value, which decodes to a zero Target so
+// that the rest of the rules file still loads.
+func (t *Target) UnmarshalJSON(data []byte) error {
+	if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && trimmed[0] == '[' {
+		*t = Target{}
+		return nil
+	}
+	// plain has the fields of Target without this method, to avoid recursion.
+	type plain Target
+	return json.Unmarshal(data, (*plain)(t))
 }
 
 // Rule holds rule criteria and the resulting target value.
