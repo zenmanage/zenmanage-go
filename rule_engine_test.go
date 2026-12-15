@@ -42,7 +42,7 @@ func TestRuleEngineNumericComparison(t *testing.T) {
 	}
 }
 
-func TestRuleEngineRegexAndUnsupported(t *testing.T) {
+func TestRuleEngineRegex(t *testing.T) {
 	engine := NewRuleEngine()
 	ctx := NewContext("user", "u-1", "", []Attribute{NewAttribute("email", []string{"a@b.com"})})
 
@@ -51,10 +51,6 @@ func TestRuleEngineRegexAndUnsupported(t *testing.T) {
 		t.Fatalf("expected regex to match")
 	}
 
-	_, err = engine.matchesCondition(RuleCondition{Attribute: "email", Operator: "made_up", Value: "x"}, ctx)
-	if err == nil {
-		t.Fatalf("expected unsupported operator error")
-	}
 }
 
 func TestRuleEngineContextTarget(t *testing.T) {

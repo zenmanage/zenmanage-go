@@ -91,7 +91,7 @@ func normalizeOperator(op string) string {
 // A context without an identifier never matches, and neither does a condition
 // whose list is missing. notequal and notin are otherwise the exact opposite of
 // equal and in, including when no entry applies to the context's type. Any other
-// comparer matches when the context is listed. A segment can be empty, so
+// comparer never matches. A segment can be empty, so
 // notequal and notin then match, but a context condition with no readable target
 // matches nothing. A segment with any unreadable member matches nothing.
 func matchTargetCondition(selector, op string, value any, context Context) bool {
@@ -106,11 +106,14 @@ func matchTargetCondition(selector, op string, value any, context Context) bool 
 	} else if len(targets) == 0 {
 		return false
 	}
-	listed := containsContext(targets, context)
-	if op == "notequal" || op == "notin" {
-		return !listed
+	switch op {
+	case "equal", "in":
+		return containsContext(targets, context)
+	case "notequal", "notin":
+		return !containsContext(targets, context)
+	default:
+		return false
 	}
-	return listed
 }
 
 func containsContext(targets []RuleContextTarget, context Context) bool {
@@ -264,7 +267,9 @@ func applyOperator(op, candidate string, allValues []string, rawValue any) (bool
 		}
 		return slices.ContainsFunc(allValues, rx.MatchString), nil
 	default:
-		return false, &EvaluationError{Message: fmt.Sprintf("unsupported operator: %s", op)}
+		// A comparer added to the API after this release: the rule doesn't
+		// match, negated or not, and the rules after it still apply.
+		return false, nil
 	}
 }
 
