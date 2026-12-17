@@ -137,29 +137,23 @@ type ValueEnvelope struct {
 		JSON any `json:"json,omitempty"`
 	} `json:"value"`
 
-	// unrecognized is set when the payload held something this release can't
-	// read: a wrapper it doesn't know, such as {"duration": "PT5S"}, or a known
-	// one with a value of the wrong shape. MarshalJSON writes it back out with
-	// the cached rules, so another process reading the cache sees it too.
-	unrecognized bool
+	// raw is the payload as it arrived, kept only when it held something this
+	// release can't read: a wrapper it doesn't know, such as {"duration": "PT5S"},
+	// or a known one with a value of the wrong shape. MarshalJSON writes it back
+	// out unchanged with the cached rules, so a release that does understand it
+	// can still read it from a cache this one wrote.
+	raw json.RawMessage
 }
 
-// MarshalJSON writes the envelope, and with it a note of anything in it that this
-// release couldn't read, which is read back as unrecognized.
+// MarshalJSON writes the envelope. A payload this release couldn't read is written
+// back exactly as it arrived.
 func (v ValueEnvelope) MarshalJSON() ([]byte, error) {
+	if v.raw != nil {
+		return v.raw, nil
+	}
 	inner, err := json.Marshal(v.Value)
 	if err != nil {
 		return nil, err
-	}
-	if v.unrecognized {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(inner, &fields); err != nil {
-			return nil, err
-		}
-		fields["unrecognized"] = json.RawMessage("true")
-		if inner, err = json.Marshal(fields); err != nil {
-			return nil, err
-		}
 	}
 	return json.Marshal(struct {
 		Version string          `json:"version,omitempty"`
@@ -168,10 +162,13 @@ func (v ValueEnvelope) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON reads a value envelope. Anything in it that this release can't
-// read is noted in unrecognized and does not fail the rules file, so that
+// read is kept as it arrived in raw and does not fail the rules file, so that
 // one odd value only affects the flag it belongs to.
 func (v *ValueEnvelope) UnmarshalJSON(data []byte) error {
 	*v = ValueEnvelope{}
+	unreadable := func() {
+		v.raw = append(json.RawMessage(nil), data...)
+	}
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return nil
 	}
@@ -180,7 +177,7 @@ func (v *ValueEnvelope) UnmarshalJSON(data []byte) error {
 		Value   json.RawMessage `json:"value"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		v.unrecognized = true
+		unreadable()
 		return nil
 	}
 	v.Version = raw.Version
@@ -190,7 +187,7 @@ func (v *ValueEnvelope) UnmarshalJSON(data []byte) error {
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(inner, &fields); err != nil {
-		v.unrecognized = true
+		unreadable()
 		return nil
 	}
 	for key, field := range fields {
@@ -220,10 +217,10 @@ func (v *ValueEnvelope) UnmarshalJSON(data []byte) error {
 				v.Value.JSON = structured
 			}
 		default:
-			v.unrecognized = true
+			unreadable()
 		}
 		if err != nil {
-			v.unrecognized = true
+			unreadable()
 		}
 	}
 	return nil
@@ -233,7 +230,7 @@ func (v *ValueEnvelope) UnmarshalJSON(data []byte) error {
 // An envelope with nothing in it is a value the rules file doesn't have.
 func (v ValueEnvelope) hasContent() bool {
 	return v.Value.Boolean != nil || v.Value.String != nil || v.Value.Number != nil ||
-		v.Value.JSON != nil || v.unrecognized
+		v.Value.JSON != nil || v.raw != nil
 }
 
 // hasValueOf reports whether the envelope holds a value of the given type. A json

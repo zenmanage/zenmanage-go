@@ -199,6 +199,19 @@ func TestUnreadableValueSurvivesTheCache(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 
+	// What this release can't read is written back as it arrived, so a release that
+	// does understand it can still recover it from a cache this one wrote.
+	if !strings.Contains(string(cached), `{"value":{"duration":"PT5S"}}`) {
+		t.Fatalf("expected the original payload in the cached rules, got %s", cached)
+	}
+	var recovered RulesResponse
+	if err := json.Unmarshal(cached, &recovered); err != nil {
+		t.Fatalf("unmarshal cached rules: %v", err)
+	}
+	if !recovered.Flags[0].Rules[0].Value.hasContent() || recovered.Flags[0].Rules[0].Value.hasValueOf(FlagTypeString) {
+		t.Fatalf("expected the cached rule value to still be unreadable")
+	}
+
 	cache := NewInMemoryCache()
 	if err := cache.Set(rulesCacheKey, string(cached), 0); err != nil {
 		t.Fatalf("set: %v", err)
