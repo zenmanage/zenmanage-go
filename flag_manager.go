@@ -210,15 +210,17 @@ func (m *FlagManager) getContext() *Context {
 
 // evaluateFlag resolves the value of a flag for a context. The second result is
 // false when the flag has no value to serve that context, and is then to be
-// treated as missing: the rules file has no usable target for it, or its only
-// value is in a rollout that the context is outside of.
+// treated as missing: the rules file has no usable target for it, its only
+// value is in a rollout that the context is outside of, or the value that the
+// rollout and the rules chose for the context is one this release can't read.
 func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, error) {
 	activeTarget := data.Target
 	activeRules := data.Rules
 
-	// A rollout with no value of its own is ignored, rules and all.
+	// A rollout with nothing in its value is ignored, rules and all. One whose
+	// value can't be read is not: it is the value of the contexts inside it.
 	rollout := data.Rollout
-	if rollout != nil && !rollout.Target.Value.hasValueOf(data.Type) {
+	if rollout != nil && !rollout.Target.Value.hasContent() {
 		rollout = nil
 	}
 	if rollout != nil && ctx != nil && ctx.Identifier() != "" {
@@ -228,7 +230,8 @@ func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, err
 		}
 	}
 
-	if !activeTarget.Value.hasValueOf(data.Type) {
+	// A target with nothing in it has no value for the rules to replace.
+	if !activeTarget.Value.hasContent() {
 		if rollout == nil {
 			m.warnFlagWithoutValue(data.Key)
 		}
@@ -240,7 +243,7 @@ func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, err
 		if ctx != nil {
 			contextValue = *ctx
 		}
-		ruleValue, err := m.ruleEngine.Evaluate(rulesWithValue(activeRules, data.Type), contextValue)
+		ruleValue, err := m.ruleEngine.Evaluate(rulesWithContent(activeRules), contextValue)
 		if err != nil {
 			return Flag{}, false, err
 		}
@@ -249,15 +252,24 @@ func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, err
 		}
 	}
 
+	// The value is checked after the rollout and the rules have chosen it. A
+	// context that is served one this release can't read gets the flag as
+	// missing; it is not served the next rule's value or the flag's own.
+	if !activeTarget.Value.hasValueOf(data.Type) {
+		m.logger.Debug("flag has a value this release can't read for this context; treating it as missing", map[string]any{"flag": data.Key})
+		return Flag{}, false, nil
+	}
+
 	return newFlag(data, activeTarget, activeRules), true, nil
 }
 
-// rulesWithValue returns the rules that have a value of the flag's type to
-// serve. Any other rule is passed over, so that the rules after it still apply.
-func rulesWithValue(rules []Rule, t FlagType) []Rule {
+// rulesWithContent returns the rules that have a value to serve. A rule with
+// nothing in its value is passed over, so that the rules after it still apply.
+// A rule whose value can't be read stays: when it matches, the flag is missing.
+func rulesWithContent(rules []Rule) []Rule {
 	usable := make([]Rule, 0, len(rules))
 	for _, rule := range rules {
-		if rule.Value.hasValueOf(t) {
+		if rule.Value.hasContent() {
 			usable = append(usable, rule)
 		}
 	}
