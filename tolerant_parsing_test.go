@@ -84,9 +84,8 @@ func TestUnknownComparerRuleDoesNotMatch(t *testing.T) {
 func TestRuleWithoutAValueIsSkipped(t *testing.T) {
 	const criteria = `"criteria":{"selector":"context","comparer":"equal","values":[{"identifier":"alice"}]}`
 	values := map[string]string{
-		"no value":              ``,
-		"empty envelope":        `,"value":{"value":{}}`,
-		"value of another type": `,"value":{"value":{"boolean":true}}`,
+		"no value":       ``,
+		"empty envelope": `,"value":{"value":{}}`,
 	}
 
 	for name, value := range values {
@@ -111,7 +110,6 @@ func TestFlagWithoutAValueIsMissing(t *testing.T) {
 		"empty array target":       `,"target":[]`,
 		"null target":              `,"target":null`,
 		"target without a value":   `,"target":{"version":"tar_1"}`,
-		"value of another type":    `,"target":{"value":{"value":{"boolean":true}}}`,
 		"value with nothing in it": `,"target":{"value":{"value":{}}}`,
 	}
 	rules := `,"rules":[{"criteria":{"selector":"context","comparer":"equal","values":[{"identifier":"alice"}]},"value":{"value":{"string":"ruled"}}}]`

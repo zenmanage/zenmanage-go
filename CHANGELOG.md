@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format follows Keep a Changelog and Semantic Versioning.
 
+## [Unreleased]
+
+### Fixed
+
+- A flag whose value the SDK can't read, such as a string flag whose value is `{"duration": "PT5S"}`, a value of another type, or a json flag whose value is a bare scalar, is now treated as missing: `Single()` serves your default and `All()` leaves it out. Before, a rule or a rollout with such a value was served as an empty value, or the flag's normal value, instead. The value is checked after the rollout and the rules have chosen it, so only a context that is served it is affected, and the rule after it and the flag's normal value are not used for that context. A flag with an unreadable normal value still serves a readable value from a matching rule or rollout (ZEN-2731).
+- A value with the wrong shape, such as `{"string": 7}`, no longer makes the whole rules file fail to load. Before, every flag served its default and `All()` returned an error.
+
 ## [2.0.2] - 2026-12-14
 
 ### Fixed
