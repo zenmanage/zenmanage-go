@@ -16,10 +16,19 @@ func NewRuleEngine() *RuleEngine {
 	return &RuleEngine{}
 }
 
-// Evaluate finds the first matching rule and returns its value envelope.
+// Evaluate finds the first matching rule and returns its value envelope. The
+// identifiers that context and segment rules list are compared as they are.
 func (e *RuleEngine) Evaluate(rules []Rule, context Context) (*ValueEnvelope, error) {
+	return e.evaluate(rules, context, nil)
+}
+
+// evaluate is Evaluate for rules from a file that may carry an identifier hash
+// marker, which says the identifiers that context and segment rules list are
+// digests.
+func (e *RuleEngine) evaluate(rules []Rule, context Context, marker *IdentifierHash) (*ValueEnvelope, error) {
+	identifiers := newIdentifierMatcher(marker, context.Identifier())
 	for i := range rules {
-		matched, err := e.matchesRule(rules[i], context)
+		matched, err := e.matchesRuleWith(rules[i], context, identifiers)
 		if err != nil {
 			return nil, err
 		}
@@ -31,14 +40,18 @@ func (e *RuleEngine) Evaluate(rules []Rule, context Context) (*ValueEnvelope, er
 }
 
 func (e *RuleEngine) matchesRule(rule Rule, context Context) (bool, error) {
+	return e.matchesRuleWith(rule, context, newIdentifierMatcher(nil, context.Identifier()))
+}
+
+func (e *RuleEngine) matchesRuleWith(rule Rule, context Context, identifiers *identifierMatcher) (bool, error) {
 	if len(rule.Clauses) == 0 && rule.Criteria == nil {
 		return true, nil
 	}
 	if rule.Criteria != nil {
-		return e.matchesCondition(*rule.Criteria, context)
+		return e.matchesConditionWith(*rule.Criteria, context, identifiers)
 	}
 	for _, clause := range rule.Clauses {
-		ok, err := e.matchesCondition(clause, context)
+		ok, err := e.matchesConditionWith(clause, context, identifiers)
 		if err != nil {
 			return false, err
 		}
@@ -50,10 +63,14 @@ func (e *RuleEngine) matchesRule(rule Rule, context Context) (bool, error) {
 }
 
 func (e *RuleEngine) matchesCondition(condition RuleCondition, context Context) (bool, error) {
+	return e.matchesConditionWith(condition, context, newIdentifierMatcher(nil, context.Identifier()))
+}
+
+func (e *RuleEngine) matchesConditionWith(condition RuleCondition, context Context, identifiers *identifierMatcher) (bool, error) {
 	op := normalizeOperator(condition.Operator)
 
 	if condition.Attribute == "context" || condition.Attribute == "segment" {
-		return matchTargetCondition(condition.Attribute, op, condition.Value, context), nil
+		return matchTargetCondition(condition.Attribute, op, condition.Value, context, identifiers), nil
 	}
 
 	attr, ok := context.GetAttribute(condition.Attribute)
@@ -89,13 +106,17 @@ func normalizeOperator(op string) string {
 // condition are the segment's members.
 //
 // A context without an identifier never matches, and neither does a condition
-// whose list is missing. notequal and notin are otherwise the exact opposite of
+// whose list is missing. When the rules file says its identifiers are hashed, the
+// context's identifier is hashed the same way before it is compared, and when the
+// file's marker can't be used by this release no context or segment condition
+// matches, whatever its comparer, because there is nothing to compare. notequal and notin are otherwise the exact opposite of
 // equal and in, including when no entry applies to the context's type. Any other
 // comparer never matches. A segment can be empty, so
 // notequal and notin then match, but a context condition with no readable target
 // matches nothing. A segment with any unreadable member matches nothing.
-func matchTargetCondition(selector, op string, value any, context Context) bool {
-	if context.Identifier() == "" {
+func matchTargetCondition(selector, op string, value any, context Context, identifiers *identifierMatcher) bool {
+	// This is checked on the identifier as the caller gave it, before any hashing.
+	if context.Identifier() == "" || !identifiers.matchable() {
 		return false
 	}
 	targets, complete := extractContextTargets(value)
@@ -108,17 +129,19 @@ func matchTargetCondition(selector, op string, value any, context Context) bool 
 	}
 	switch op {
 	case "equal", "in":
-		return containsContext(targets, context)
+		return containsContext(targets, context, identifiers.identifier())
 	case "notequal", "notin":
-		return !containsContext(targets, context)
+		return !containsContext(targets, context, identifiers.identifier())
 	default:
 		return false
 	}
 }
 
-func containsContext(targets []RuleContextTarget, context Context) bool {
+// containsContext reports whether a target lists the identifier, which is the
+// context's own, or its digest, and has the context's type or none.
+func containsContext(targets []RuleContextTarget, context Context, identifier string) bool {
 	for _, target := range targets {
-		if target.Identifier != context.Identifier() {
+		if target.Identifier != identifier {
 			continue
 		}
 		if target.Type == nil || *target.Type == "" || *target.Type == context.Type() {

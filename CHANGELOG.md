@@ -6,6 +6,14 @@ The format follows Keep a Changelog and Semantic Versioning.
 
 ## [Unreleased]
 
+### Added
+
+- The SDK matches hashed identifiers. When the rules file lists the identifiers of its context and segment rules as digests, which it says with an `identifier_hash` marker, the SDK hashes the identifier of your context the same way (SHA-256 of the salt, a colon and the identifier, as lowercase hex) and compares digests. Rules files without the marker work as before, and percentage rollouts still bucket on the raw identifier. A marker the SDK can't use, such as an unknown algorithm or a missing salt, makes every context and segment rule not match, `notequal` and `notin` included, and logs one warning; attribute rules, rollouts and the flags' own values still work (ZEN-2247).
+
+### Changed
+
+- The SDK caches its rules under a new key, `zenmanage_rules_v2`, together with the hashing marker. The first load after upgrading fetches the rules once, because a cache written by an older release is not read. A cache written by this release is not read by an older one, which keeps an app that goes back from comparing raw identifiers with digests. If you use a custom `Cache` that expects the key `zenmanage_rules`, update it (ZEN-2247).
+
 ### Fixed
 
 - A flag whose value the SDK can't read, such as a string flag whose value is `{"duration": "PT5S"}`, a value of another type, or a json flag whose value is a bare scalar, is now treated as missing: `Single()` serves your default and `All()` leaves it out. Before, a rule or a rollout with such a value was served as an empty value, or the flag's normal value, instead. The value is checked after the rollout and the rules have chosen it, so only a context that is served it is affected, and the rule after it and the flag's normal value are not used for that context. A flag with an unreadable normal value still serves a readable value from a matching rule or rollout (ZEN-2731).

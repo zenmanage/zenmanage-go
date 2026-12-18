@@ -184,6 +184,16 @@ One odd entry in the rules file doesn't affect the other flags:
 - A flag with no value, or of a type this release doesn't know, is treated as missing: `Single` serves your default and `All` leaves it out. A flag whose only value is in a rollout is still served to contexts inside the rollout.
 - A rollout percentage below 0 means nobody, and above 100 means everyone with an identifier.
 
+## Hashed Identifiers
+
+Zenmanage can write the identifiers that context and segment rules list (emails, user IDs) as digests in the rules file, so the list of targeted users can't be read from it. The file then carries an `identifier_hash` marker with the algorithm (`sha256`) and a salt. The SDK sees it and hashes the identifier of the context you evaluate with, the same way, before comparing: SHA-256 of the salt, a colon and the identifier, as lowercase hex, with the identifier exactly as you gave it. You don't configure anything, and rules files without the marker work as before.
+
+- Percentage rollouts still bucket on the raw identifier of your context.
+- A marker this release can't use (an algorithm it doesn't know, or no salt) makes every context and segment rule not match, `notequal` and `notin` included, and logs one warning. Attribute rules, rollouts and the flags' own values still work.
+- Rules are cached under the key `zenmanage_rules_v2`. Releases before 2.1.0 used `zenmanage_rules`, so the first load after upgrading fetches the rules once, and an app that goes back to an older release never reads hashed rules.
+
+The salt is public, and SHA-256 is fast, so the digests hide identifiers without protecting them from an offline dictionary attack: a predictable value such as an email address or a sequential ID can be guessed from a list and confirmed against the digests. Hashing stops anyone reading the list of targeted identifiers straight out of the rules file, not someone who already has, or can guess, the identifier. Random IDs (UUIDs, ULIDs) are not practical to guess.
+
 ## Value Types & Cross-Type Coercion
 
 A flag's `Type()` is one of `FlagTypeBoolean`, `FlagTypeString`, `FlagTypeNumber`, or `FlagTypeJSON`. Each type has a matching accessor (`AsBool()`, `AsString()`, `AsNumber()`, `AsJSON()`), plus `IsEnabled()` for boolean flags specifically.
