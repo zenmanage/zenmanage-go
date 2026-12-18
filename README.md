@@ -192,7 +192,7 @@ Zenmanage can write the identifiers that context and segment rules list (emails,
 - A marker this release can't use (an algorithm it doesn't know, or no salt) makes every context and segment rule not match, `notequal` and `notin` included, and logs one warning. Attribute rules, rollouts and the flags' own values still work.
 - Rules are cached under the key `zenmanage_rules_v2`. Releases before 2.1.0 used `zenmanage_rules`, so the first load after upgrading fetches the rules once, and an app that goes back to an older release never reads hashed rules.
 
-The salt is public, so hashing stops anyone reading the list of targeted identifiers, not someone confirming an identifier they already have.
+The salt is public, and SHA-256 is fast, so the digests hide identifiers without protecting them from an offline dictionary attack: a predictable value such as an email address or a sequential ID can be guessed from a list and confirmed against the digests. Hashing stops anyone reading the list of targeted identifiers straight out of the rules file, not someone who already has, or can guess, the identifier. Random IDs (UUIDs, ULIDs) are not practical to guess.
 
 ## Value Types & Cross-Type Coercion
 

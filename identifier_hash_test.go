@@ -532,6 +532,15 @@ func TestRuleEngineEvaluateStillComparesRawIdentifiers(t *testing.T) {
 
 // ---- The rules cache --------------------------------------------------------
 
+// writeRulesFile answers with a rules file through the JSON encoder, as the CDN's JSON, not as raw text. HTML
+// escaping is off, which would otherwise rewrite &, < and > inside the file's strings.
+func writeRulesFile(w http.ResponseWriter, file string) {
+	w.Header().Set("Content-Type", "application/json")
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(json.RawMessage(file))
+}
+
 func TestRulesCacheKeyIsNew(t *testing.T) {
 	if rulesCacheKey == "zenmanage_rules" {
 		t.Fatal("hashed rules must not be cached where an older release would read them")
@@ -551,7 +560,7 @@ func TestCachedHashedRulesKeepTheirMarker(t *testing.T) {
 			rulesRequests.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"cdn": server.URL, "path": "/rules.json"}})
 		case "/rules.json":
-			_, _ = w.Write([]byte(file))
+			writeRulesFile(w, file)
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -625,7 +634,7 @@ func TestARefreshWithoutAMarkerClearsThePreviousOne(t *testing.T) {
 		case "/v1/flag-json":
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"cdn": server.URL, "path": "/rules.json"}})
 		case "/rules.json":
-			_, _ = w.Write([]byte(current.Load().(string)))
+			writeRulesFile(w, current.Load().(string))
 		}
 	}))
 	t.Cleanup(server.Close)
