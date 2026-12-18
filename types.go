@@ -313,6 +313,10 @@ type FlagData struct {
 
 // RulesResponse is the top-level rule payload.
 type RulesResponse struct {
-	Version string     `json:"version"`
-	Flags   []FlagData `json:"flags"`
+	Version string `json:"version"`
+	// IdentifierHash is set when the identifiers that context and segment rules
+	// list are digests. It is read and cached together with Flags, never apart
+	// from them, because its salt is what made those digests.
+	IdentifierHash *IdentifierHash `json:"identifier_hash,omitempty"`
+	Flags          []FlagData      `json:"flags"`
 }

@@ -7,7 +7,12 @@ import (
 	"time"
 )
 
-const rulesCacheKey = "zenmanage_rules"
+// rulesCacheKey is where the rules are cached. It is not the key releases before
+// 2.1.0 used (zenmanage_rules): a file cached by this release can hold hashed
+// identifiers, which an older release would compare with raw ones if an app
+// went back to it. Those releases never read this key, and this one never reads
+// theirs, so the first load after an upgrade fetches the rules once.
+const rulesCacheKey = "zenmanage_rules_v2"
 
 // flagIndex pairs a loaded RulesResponse with a key->FlagData lookup map
 // built once from it, so repeated Single() calls against the same loaded
@@ -124,7 +129,7 @@ func (m *FlagManager) All(ctx context.Context) ([]Flag, error) {
 			m.warnUnknownFlagType(f.Key, f.Type)
 			continue
 		}
-		flag, ok, err := m.evaluateFlag(f, contextValue)
+		flag, ok, err := m.evaluateFlag(f, contextValue, idx.rules.IdentifierHash)
 		if err != nil {
 			return nil, err
 		}
@@ -148,7 +153,7 @@ func (m *FlagManager) Single(ctx context.Context, key string, inlineDefault ...a
 			// garbage result for an unrecognized type.
 			m.warnUnknownFlagType(f.Key, f.Type)
 		} else {
-			flag, ok, err := m.evaluateFlag(f, contextValue)
+			flag, ok, err := m.evaluateFlag(f, contextValue, idx.rules.IdentifierHash)
 			if err != nil {
 				return Flag{}, err
 			}
@@ -213,7 +218,11 @@ func (m *FlagManager) getContext() *Context {
 // treated as missing: the rules file has no usable target for it, its only
 // value is in a rollout that the context is outside of, or the value that the
 // rollout and the rules chose for the context is one this release can't read.
-func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, error) {
+//
+// identifierHash is the marker of the rules file the flag is from, or nil when
+// its identifiers are not hashed. Rollout bucketing never uses it: it hashes the
+// raw identifier of the context, as it always has.
+func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context, identifierHash *IdentifierHash) (Flag, bool, error) {
 	activeTarget := data.Target
 	activeRules := data.Rules
 
@@ -243,7 +252,7 @@ func (m *FlagManager) evaluateFlag(data FlagData, ctx *Context) (Flag, bool, err
 		if ctx != nil {
 			contextValue = *ctx
 		}
-		ruleValue, err := m.ruleEngine.Evaluate(rulesWithContent(activeRules), contextValue)
+		ruleValue, err := m.ruleEngine.evaluate(rulesWithContent(activeRules), contextValue, identifierHash)
 		if err != nil {
 			return Flag{}, false, err
 		}
@@ -274,6 +283,20 @@ func rulesWithContent(rules []Rule) []Rule {
 		}
 	}
 	return usable
+}
+
+// indexRules indexes a loaded rules file, and warns once if its identifier hash
+// marker is one this release can't use. Context and segment rules then match
+// nothing; attribute rules, rollouts and the flags' own values still work.
+func (m *FlagManager) indexRules(rules RulesResponse) *flagIndex {
+	if rules.IdentifierHash != nil && !rules.IdentifierHash.usable() {
+		if _, alreadyWarned := m.warned.LoadOrStore("identifier_hash", true); !alreadyWarned {
+			m.logger.Warn("the rules hash their identifiers in a way this release can't read; context and segment rules will not match", map[string]any{
+				"algorithm": rules.IdentifierHash.Algorithm,
+			})
+		}
+	}
+	return newFlagIndex(rules)
 }
 
 // warnFlagWithoutValue logs once per flag key that a flag was skipped because
@@ -314,7 +337,7 @@ func (m *FlagManager) loadRules(ctx context.Context) (*flagIndex, error) {
 		var cached RulesResponse
 		unmarshalErr := json.Unmarshal([]byte(raw), &cached)
 		if unmarshalErr == nil {
-			idx := newFlagIndex(cached)
+			idx := m.indexRules(cached)
 			m.mu.Lock()
 			m.rules = idx
 			m.mu.Unlock()
@@ -335,7 +358,7 @@ func (m *FlagManager) loadRules(ctx context.Context) (*flagIndex, error) {
 		}
 	}
 
-	idx := newFlagIndex(fresh)
+	idx := m.indexRules(fresh)
 	m.mu.Lock()
 	m.rules = idx
 	m.mu.Unlock()
