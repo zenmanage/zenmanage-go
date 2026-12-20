@@ -6,6 +6,8 @@ The format follows Keep a Changelog and Semantic Versioning.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-20
+
 ### Added
 
 - The SDK matches hashed identifiers. When the rules file lists the identifiers of its context and segment rules as digests, which it says with an `identifier_hash` marker, the SDK hashes the identifier of your context the same way (SHA-256 of the salt, a colon and the identifier, as lowercase hex) and compares digests. Rules files without the marker work as before, and percentage rollouts still bucket on the raw identifier. A marker the SDK can't use, such as an unknown algorithm or a missing salt, makes every context and segment rule not match, `notequal` and `notin` included, and logs one warning; attribute rules, rollouts and the flags' own values still work (ZEN-2247).
