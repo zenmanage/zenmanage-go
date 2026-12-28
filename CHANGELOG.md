@@ -6,10 +6,21 @@ The format follows Keep a Changelog and Semantic Versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- The rules are loaded again after the cache TTL, which is an hour unless you set it. Before, a manager that had loaded its rules kept them until you called `RefreshRules()` or restarted the app. The first call after the TTL waits for the new rules, and other calls use the old ones in the meantime. Rules read from the cache are used for the rest of their TTL. With a TTL of 0 the rules still never expire (ZEN-1763).
+- A manager and every copy made from it with `WithContext()` or `WithDefaults()` now share one set of rules. A refresh or reload by one of them reaches all of them, also copies made before. Before, a copy kept the rules it was made with, and a copy made before the first load loaded its own (ZEN-1763).
+- `All()` no longer returns an error when the rules can't be loaded. It returns the entries of your defaults collection, typed as `Single()` serves them, or an empty list if you have none. If you relied on that error to notice an outage, call `RefreshRules()`, which still returns it. When there are rules, `All()` never adds defaults to them (ZEN-1763).
+- When the context you pass to `Single()`, `All()` or `RefreshRules()` ends, only your call stops. The load goes on, and its rules are used when it works. `Single()` and `All()` return at that moment with the old rules or your defaults, and `RefreshRules()` returns the context's error (ZEN-1763).
+
 ### Fixed
 
+- After a failed load, evaluations wait 30 seconds before they ask the API again, or the cache TTL if that is shorter. Until then they use the old rules, or your defaults if there are none. Before, every call to `Single()` in an outage made its own requests, up to three of them, and waited for them. This also goes for `IsEnabled()` and the other helpers, and for the middleware (ZEN-1763).
+- There is never more than one load of the rules at a time. Calls that need the first rules share one load, and a refresh waits for a load in progress before it makes its own request (ZEN-1763).
+- A failed load logs one warning, however many calls it serves. The warning says why the load failed, and if the old rules or the defaults are served. Before, every call logged one (ZEN-1763).
+- A load can no longer run forever with an `http.Client` that has no `Timeout`. It ends after a minute (ZEN-1763).
 - A failed `RefreshRules()` no longer throws away the rules you had. It still returns the error, but your flags keep their values, and the cached copy stays, so an app that restarts can still start from it. Before, the old rules and the cached copy were deleted before the new ones were fetched, so after a failed refresh `Single()` served your default for every flag and `All()` returned an error until a later load worked. Flags evaluated during a refresh now use the old rules too. Before, each of those calls fetched the rules itself (ZEN-2549).
-- `RefreshRules()` no longer leaves you with older rules while reporting success. Before, that could happen when two loads overlapped and the one that started first finished last, or when the cached copy couldn't be deleted and was loaded again. Now a refresh always asks the API, and the load that started last wins (ZEN-2549).
+- `RefreshRules()` no longer leaves you with older rules while reporting success. Before, that could happen when two loads overlapped and the one that started first finished last, or when the cached copy couldn't be deleted and was loaded again. Now a refresh always asks the API, and loads take turns (ZEN-2549).
 
 ## [2.1.0] - 2026-12-20
 

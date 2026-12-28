@@ -38,11 +38,13 @@ type colorAPI struct {
 
 	// intercept, when set, sees each request first and reports if it answered it.
 	intercept atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
+
+	closing chan struct{} // closed at the end of the test, before the server waits for its requests
 }
 
-func newColorAPI(t *testing.T, color string) *colorAPI {
+func newColorAPI(t testing.TB, color string) *colorAPI {
 	t.Helper()
-	api := &colorAPI{}
+	api := &colorAPI{closing: make(chan struct{})}
 	api.color.Store(color)
 	api.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		api.requests.Add(1)
@@ -57,7 +59,10 @@ func newColorAPI(t *testing.T, color string) *colorAPI {
 			"data": map[string]string{"cdn": api.URL, "path": rulesFilePath},
 		})
 	}))
-	t.Cleanup(api.Close)
+	t.Cleanup(func() {
+		close(api.closing)
+		api.Close()
+	})
 	return api
 }
 
@@ -85,7 +90,7 @@ func (api *colorAPI) holdFirstRulesFile(t *testing.T, color string) (arrived fun
 	return func() { waitFor(t, arrival, "the held request") }, release
 }
 
-func (api *colorAPI) manager(t *testing.T, cache Cache, options ...func(*ConfigBuilder)) *FlagManager {
+func (api *colorAPI) manager(t testing.TB, cache Cache, options ...func(*ConfigBuilder)) *FlagManager {
 	t.Helper()
 	builder := NewConfigBuilder().
 		WithEnvironmentToken("srv_token").
@@ -257,12 +262,16 @@ func answer(path string, status int, body string) func(*colorAPI) {
 	}
 }
 
-// stall makes the API never answer requests for a path.
+// stall makes the API never answer requests for a path. The load goes on when the
+// caller has left, so its requests last until the end of the test.
 func stall(path string) func(*colorAPI) {
 	return func(api *colorAPI) {
 		api.answerWith(func(_ http.ResponseWriter, r *http.Request) bool {
 			if r.URL.Path == path {
-				<-r.Context().Done()
+				select {
+				case <-r.Context().Done():
+				case <-api.closing:
+				}
 			}
 			return r.URL.Path == path
 		})
@@ -406,7 +415,8 @@ func TestARefreshAsTheFirstLoad(t *testing.T) {
 		assertColor(t, restartedOffline(t, cache), "live")
 	})
 
-	t.Run("fails, and the next evaluation tries again", func(t *testing.T) {
+	// How long evaluations wait is in TestTheWaitAfterAFailedLoad.
+	t.Run("fails, and evaluations don't ask again yet", func(t *testing.T) {
 		cache := NewInMemoryCache()
 		api := newColorAPI(t, "live")
 		answer(metadataPath, 403, "")(api)
@@ -422,11 +432,12 @@ func TestARefreshAsTheFirstLoad(t *testing.T) {
 		if got := colorOf(manager); got != "default" {
 			t.Errorf("expected the default, got %q", got)
 		}
-		if made := api.requests.Load() - requests; made != 1 {
-			t.Errorf("expected the evaluation to try again with 1 request, got %d", made)
+		if made := api.requests.Load() - requests; made != 0 {
+			t.Errorf("expected no request from the evaluation, got %d", made)
 		}
 
 		api.intercept.Store(nil)
+		assertRefreshes(t, manager)
 		assertColor(t, manager, "live")
 	})
 
@@ -575,9 +586,10 @@ func TestEvaluationsDuringARefreshKeepTheOldRules(t *testing.T) {
 	}
 }
 
-// Loads can overlap. The rules of the one that started last are the ones that
-// stay, in the manager and in the cache, whichever ends last.
-func TestALateLoadDoesNotReplaceNewerRules(t *testing.T) {
+// Loads take turns. A refresh that is called during a load waits for it and then
+// makes its own request, so its rules are the ones that stay, in the manager and in
+// the cache. An evaluation shares the load that it finds.
+func TestALoadDuringALoad(t *testing.T) {
 	refresh := func(m *FlagManager) error { return m.RefreshRules(context.Background()) }
 	evaluate := func(m *FlagManager) error { colorOf(m); return nil }
 	theParent := func(m *FlagManager) *FlagManager { return m }
@@ -587,15 +599,18 @@ func TestALateLoadDoesNotReplaceNewerRules(t *testing.T) {
 		run func(*FlagManager) error
 	}
 
-	for name, loads := range map[string]struct{ first, second load }{
-		"two refreshes":                       {load{theParent, refresh}, load{theParent, refresh}},
-		"a first load, then a refresh":        {load{theParent, evaluate}, load{theParent, refresh}},
-		"a refresh, then a first load":        {load{theParent, refresh}, load{theParent, evaluate}},
-		"a refresh, then a copy's refresh":    {load{theParent, refresh}, load{aCopy, refresh}},
-		"a refresh, then a copy's first load": {load{theParent, refresh}, load{aCopy, evaluate}},
-		"a copy's refresh, then a refresh":    {load{aCopy, refresh}, load{theParent, refresh}},
-		"a copy's first load, then a refresh": {load{aCopy, evaluate}, load{theParent, refresh}},
-		"two copies' refreshes":               {load{aCopy, refresh}, load{aCopy, refresh}},
+	for name, loads := range map[string]struct {
+		first, second load
+		stays         string
+	}{
+		"two refreshes":                       {load{theParent, refresh}, load{theParent, refresh}, "newer"},
+		"a first load, then a refresh":        {load{theParent, evaluate}, load{theParent, refresh}, "newer"},
+		"a refresh, then a first load":        {load{theParent, refresh}, load{theParent, evaluate}, "older"},
+		"a refresh, then a copy's refresh":    {load{theParent, refresh}, load{aCopy, refresh}, "newer"},
+		"a refresh, then a copy's first load": {load{theParent, refresh}, load{aCopy, evaluate}, "older"},
+		"a copy's refresh, then a refresh":    {load{aCopy, refresh}, load{theParent, refresh}, "newer"},
+		"a copy's first load, then a refresh": {load{aCopy, evaluate}, load{theParent, refresh}, "newer"},
+		"two copies' refreshes":               {load{aCopy, refresh}, load{aCopy, refresh}, "newer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cache := NewInMemoryCache()
@@ -606,35 +621,49 @@ func TestALateLoadDoesNotReplaceNewerRules(t *testing.T) {
 			arrived, release := api.holdFirstRulesFile(t, "older")
 			firstLoad := inBackground(t, "the first load", func() error { return loads.first.run(first) })
 			arrived()
-			if err := loads.second.run(second); err != nil {
-				t.Errorf("the second load: %v", err)
+			secondLoad := inBackground(t, "the second load", func() error { return loads.second.run(second) })
+			time.Sleep(20 * time.Millisecond) // time for a request it should not make yet
+			if made := api.requests.Load(); made != 2 {
+				t.Errorf("expected only the 2 requests of the first load while it runs, got %d", made)
 			}
 			release()
 			if err := firstLoad(); err != nil {
 				t.Errorf("the first load: %v", err)
 			}
+			if err := secondLoad(); err != nil {
+				t.Errorf("the second load: %v", err)
+			}
 
-			assertColor(t, second, "newer")
-			assertColor(t, restartedOffline(t, cache), "newer")
+			assertColor(t, first, loads.stays)
+			assertColor(t, second, loads.stays)
+			assertColor(t, restartedOffline(t, cache), loads.stays)
 		})
 	}
 }
 
-// The old entry stays in the cache during a refresh, so an evaluation can read
-// it before the refresh ends and get to use it after.
+// The old entry stays in the cache during a refresh. A load that is still reading it
+// when a refresh is called ends first, so it can't bring the old rules back.
 func TestALateCacheReadDoesNotReplaceRefreshedRules(t *testing.T) {
 	saved := NewInMemoryCache()
 	_ = saved.Set(rulesCacheKey, colorFile("saved"), time.Hour)
 	cache := &slowReadCache{Cache: saved, arrived: make(chan struct{}), released: make(chan struct{})}
-	manager := newColorAPI(t, "new").manager(t, cache)
+	api := newColorAPI(t, "new")
+	manager := api.manager(t, cache)
 
 	evaluated := inBackground(t, "the evaluation", func() string { return colorOf(manager) })
 	waitFor(t, cache.arrived, "the cache read")
-	assertRefreshes(t, manager)
+	refreshed := inBackground(t, "the refresh", func() error { return manager.RefreshRules(context.Background()) })
+	time.Sleep(20 * time.Millisecond) // time for a request it should not make yet
+	if made := api.requests.Load(); made != 0 {
+		t.Errorf("expected no request during the cache read, got %d", made)
+	}
 	close(cache.released)
 
-	if got := evaluated(); got != "new" {
-		t.Errorf("the evaluation: expected %q, got %q", "new", got)
+	if err := refreshed(); err != nil {
+		t.Errorf("the refresh: %v", err)
+	}
+	if got := evaluated(); got != "saved" && got != "new" {
+		t.Errorf("the evaluation: expected the rules of either load, got %q", got)
 	}
 	assertColor(t, manager, "new")
 	assertColor(t, restartedOffline(t, saved), "new")

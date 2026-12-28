@@ -2,155 +2,110 @@ package zenmanage
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
+	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
-// rulesCacheKey is where the rules are cached. It is not the key releases before
-// 2.1.0 used (zenmanage_rules): a file cached by this release can hold hashed
-// identifiers, which an older release would compare with raw ones if an app
-// went back to it. Those releases never read this key, and this one never reads
-// theirs, so the first load after an upgrade fetches the rules once.
-const rulesCacheKey = "zenmanage_rules_v2"
-
-// flagIndex pairs a loaded RulesResponse with a key->FlagData lookup map
-// built once from it, so repeated Single() calls against the same loaded
-// rules don't each re-scan the flag list. On duplicate keys within a
-// payload, the first occurrence wins, matching the previous linear-scan
-// behavior. The fields don't change once a manager uses the index, so a
-// *flagIndex can be shared across FlagManager clones (see clone()) without
-// copying.
-type flagIndex struct {
-	rules RulesResponse
-	byKey map[string]FlagData
-	// load is the number of the API load the rules are from (see ruleLoads), or 0
-	// when they were read from the cache.
-	load uint64
-}
-
-func newFlagIndex(rules RulesResponse) *flagIndex {
-	byKey := make(map[string]FlagData, len(rules.Flags))
-	for _, f := range rules.Flags {
-		if _, exists := byKey[f.Key]; !exists {
-			byKey[f.Key] = f
-		}
-	}
-	return &flagIndex{rules: rules, byKey: byKey}
-}
-
-// ruleLoads numbers the API loads of a manager and of every copy made from it,
-// in the order they start. Loads can overlap, and the numbers keep one that ends
-// late from replacing the rules of a load that started after it, in a manager or
-// in the cache they share.
-type ruleLoads struct {
-	started atomic.Uint64
-
-	mu     sync.Mutex // held while the cache entry is replaced
-	cached uint64     // the last load to replace the cache entry
-}
-
 // FlagManager handles rule loading and flag evaluation.
+//
+// The rules are loaded by the first evaluation, and again by the first one after
+// the cache TTL. Each of these calls waits for the new rules, until its context
+// ends; other evaluations during a reload use the old ones. When a load fails,
+// evaluations use the old rules, or the defaults if there are none, and don't ask
+// the API again for 30 seconds, or for the cache TTL if that is shorter.
+//
+// A manager and every copy made from it with WithContext and WithDefaults share the
+// rules and all of this, whichever of them loads. All methods can be called from
+// several goroutines at once.
 type FlagManager struct {
 	apiClient  *APIClient
-	cache      Cache
 	ruleEngine *RuleEngine
-	cacheTTL   time.Duration
 	logger     Logger
-	loads      *ruleLoads // shared with every clone
+	store      *ruleStore // shared with every copy
 
-	mu       sync.RWMutex
-	rules    *flagIndex
 	context  *Context
 	defaults *DefaultsCollection
 
 	// warned tracks which skipped flags have already been logged: unrecognized
 	// FlagType values ("type:") and keys of flags with no value ("value:"), so
 	// each produces one warning, not one per lookup/evaluation. It's a pointer
-	// shared across every clone derived from the same root manager (via
+	// shared across every copy derived from the same root manager (via
 	// WithContext/WithDefaults) so the convenience methods on Zenmanage, which
-	// clone a fresh FlagManager per call, still dedupe.
+	// make a fresh FlagManager per call, still dedupe.
 	warned *sync.Map
 }
 
 // NewFlagManager creates a flag manager.
 func NewFlagManager(apiClient *APIClient, cache Cache, ruleEngine *RuleEngine, cacheTTL time.Duration, logger Logger) *FlagManager {
+	if logger == nil {
+		// A load logs from a goroutine of its own, where using nil would end the app.
+		logger = NullLogger{}
+	}
 	return &FlagManager{
 		apiClient:  apiClient,
-		cache:      cache,
 		ruleEngine: ruleEngine,
-		cacheTTL:   cacheTTL,
 		logger:     logger,
-		loads:      &ruleLoads{},
+		store:      newRuleStore(apiClient, cache, cacheTTL, logger),
 		warned:     &sync.Map{},
 	}
 }
 
-// clone builds a new flag manager sharing the receiver's dependencies,
-// warning dedup state, and cached rules. It's the shared base for
-// WithContext/WithDefaults, which are called on every request in typical
-// per-request middleware usage, so unlike NewFlagManager it doesn't
-// allocate a fresh warned map just to immediately replace it.
-func (m *FlagManager) clone() *FlagManager {
-	m.mu.RLock()
-	rules := m.rules
-	m.mu.RUnlock()
-	clone := &FlagManager{
-		apiClient:  m.apiClient,
-		cache:      m.cache,
-		ruleEngine: m.ruleEngine,
-		cacheTTL:   m.cacheTTL,
-		logger:     m.logger,
-		loads:      m.loads,
-		warned:     m.warned,
-	}
-	clone.rules = rules
-	return clone
-}
-
-// WithContext returns a new flag manager that shares rules/cache with the receiver but uses a different context.
+// WithContext returns a copy of the manager that evaluates flags for ctx. It shares
+// the rules with the manager: when either loads them, both have them.
 func (m *FlagManager) WithContext(ctx Context) *FlagManager {
-	clone := m.clone()
+	clone := *m
 	clone.context = &ctx
-	clone.defaults = m.defaults
-	return clone
+	return &clone
 }
 
-// WithDefaults returns a new flag manager that shares rules/cache with the receiver but uses a different defaults collection.
+// WithDefaults returns a copy of the manager that uses another defaults collection.
+// It shares the rules with the manager: when either loads them, both have them.
 func (m *FlagManager) WithDefaults(defaults *DefaultsCollection) *FlagManager {
-	clone := m.clone()
-	clone.context = m.context
+	clone := *m
 	clone.defaults = defaults
-	return clone
+	return &clone
 }
 
-// RefreshRules loads the rules from the API now, without looking at the cache.
+// RefreshRules loads the rules from the API now, for this manager and all that share
+// its rules. It doesn't look at the cache, and doesn't wait after a failed load as
+// evaluations do.
 //
-// The rules in use and the cached copy are replaced only when the load works.
-// If it fails, RefreshRules returns the error and both stay as they were, so
-// flags keep the values they had. Evaluations that run during a refresh use the
-// old rules and don't wait for it.
+// The rules in use and the cached copy are replaced only when the load works. If it
+// fails, RefreshRules returns the error and both stay as they were, so flags keep the
+// values they had. Evaluations then don't load the rules for the next 30 seconds, or
+// for the cache TTL if that is shorter. Evaluations that run during a refresh use the
+// old rules and don't wait for it. If there are none yet, they do wait.
+//
+// The request for the rules is always made after the call. If a load is in progress,
+// RefreshRules waits for it and then makes its own; calls that wait at the same time
+// share one.
+//
+// When ctx ends first, RefreshRules returns the error of ctx. A load that has started
+// by then goes on, since others may be waiting for it, and its rules are used if it
+// works. A load that hasn't started is left out, unless another call waits for it.
 func (m *FlagManager) RefreshRules(ctx context.Context) error {
-	_, err := m.fetchRules(ctx)
-	return err
+	return m.store.refresh(ctx)
 }
 
 // All returns all evaluated flags.
+//
+// When there are no rules, because they were never loaded and can't be, it returns the
+// entries of the defaults collection, sorted by key and typed as Single serves them, or
+// an empty list if there is no collection. When there are rules, a default is never
+// added for a flag they don't have. Use RefreshRules to learn that a load failed.
 func (m *FlagManager) All(ctx context.Context) ([]Flag, error) {
-	idx, err := m.loadRules(ctx)
-	if err != nil {
-		return nil, err
+	idx := m.store.current(ctx)
+	if idx == nil {
+		return m.defaultFlags(), nil
 	}
-	contextValue := m.getContext()
 	out := make([]Flag, 0, len(idx.rules.Flags))
 	for _, f := range idx.rules.Flags {
 		if !isKnownFlagType(f.Type) {
 			m.warnUnknownFlagType(f.Key, f.Type)
 			continue
 		}
-		flag, ok, err := m.evaluateFlag(f, contextValue, idx.rules.IdentifierHash)
+		flag, ok, err := m.evaluateFlag(f, m.context, idx.rules.IdentifierHash)
 		if err != nil {
 			return nil, err
 		}
@@ -161,11 +116,25 @@ func (m *FlagManager) All(ctx context.Context) ([]Flag, error) {
 	return out, nil
 }
 
-// Single returns one evaluated flag by key.
+// defaultFlags returns the entries of the defaults collection as flags.
+func (m *FlagManager) defaultFlags() []Flag {
+	keys := m.defaults.Keys()
+	slices.Sort(keys)
+	flags := make([]Flag, 0, len(keys))
+	for _, key := range keys {
+		if value, ok := m.defaults.Get(key); ok {
+			flags = append(flags, newDefaultFlag(key, value))
+		}
+	}
+	return flags
+}
+
+// Single returns one evaluated flag by key. When the rules don't have the flag, or
+// there are no rules because they can't be loaded, it serves the inline default, or else
+// the entry of the defaults collection. It returns an error if there is neither.
 func (m *FlagManager) Single(ctx context.Context, key string, inlineDefault ...any) (Flag, error) {
-	idx := m.loadRulesOrFallBackToDefaults(ctx)
-	contextValue := m.getContext()
-	if f, ok := idx.byKey[key]; ok {
+	idx := m.store.current(ctx)
+	if f, ok := idx.flag(key); ok {
 		if !isKnownFlagType(f.Type) {
 			// A flag type this SDK release doesn't recognize yet (e.g. a
 			// future type served to an older release) can't be evaluated
@@ -174,13 +143,13 @@ func (m *FlagManager) Single(ctx context.Context, key string, inlineDefault ...a
 			// garbage result for an unrecognized type.
 			m.warnUnknownFlagType(f.Key, f.Type)
 		} else {
-			flag, ok, err := m.evaluateFlag(f, contextValue, idx.rules.IdentifierHash)
+			flag, ok, err := m.evaluateFlag(f, m.context, idx.rules.IdentifierHash)
 			if err != nil {
 				return Flag{}, err
 			}
 			// A flag with no value for this context is a missing flag.
 			if ok {
-				m.reportUsageAsync(key, contextValue, m.resolveEffectiveDefault(key, inlineDefault...))
+				m.reportUsageAsync(key, m.context, m.resolveEffectiveDefault(key, inlineDefault...))
 				return flag, nil
 			}
 		}
@@ -188,13 +157,13 @@ func (m *FlagManager) Single(ctx context.Context, key string, inlineDefault ...a
 
 	if len(inlineDefault) > 0 {
 		flag := newDefaultFlag(key, inlineDefault[0])
-		m.reportUsageAsync(key, contextValue, inlineDefault[0])
+		m.reportUsageAsync(key, m.context, inlineDefault[0])
 		return flag, nil
 	}
 	if m.defaults != nil {
 		if v, ok := m.defaults.Get(key); ok {
 			flag := newDefaultFlag(key, v)
-			m.reportUsageAsync(key, contextValue, v)
+			m.reportUsageAsync(key, m.context, v)
 			return flag, nil
 		}
 	}
@@ -207,7 +176,7 @@ func (m *FlagManager) Single(ctx context.Context, key string, inlineDefault ...a
 // outside of a Single/All evaluation path, matching the explicit reportUsage
 // method exposed by the JavaScript, PHP, and Python SDKs.
 func (m *FlagManager) ReportUsage(ctx context.Context, key string, defaultValue any) error {
-	return m.apiClient.ReportUsage(ctx, key, m.getContext(), defaultValue)
+	return m.apiClient.ReportUsage(ctx, key, m.context, defaultValue)
 }
 
 // resolveEffectiveDefault returns the default value that would be used for key,
@@ -222,16 +191,6 @@ func (m *FlagManager) resolveEffectiveDefault(key string, inlineDefault ...any) 
 		}
 	}
 	return nil
-}
-
-func (m *FlagManager) getContext() *Context {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.context == nil {
-		return nil
-	}
-	ctx := *m.context
-	return &ctx
 }
 
 // evaluateFlag resolves the value of a flag for a context. The second result is
@@ -306,20 +265,6 @@ func rulesWithContent(rules []Rule) []Rule {
 	return usable
 }
 
-// indexRules indexes a loaded rules file, and warns once if its identifier hash
-// marker is one this release can't use. Context and segment rules then match
-// nothing; attribute rules, rollouts and the flags' own values still work.
-func (m *FlagManager) indexRules(rules RulesResponse) *flagIndex {
-	if rules.IdentifierHash != nil && !rules.IdentifierHash.usable() {
-		if _, alreadyWarned := m.warned.LoadOrStore("identifier_hash", true); !alreadyWarned {
-			m.logger.Warn("the rules hash their identifiers in a way this release can't read; context and segment rules will not match", map[string]any{
-				"algorithm": rules.IdentifierHash.Algorithm,
-			})
-		}
-	}
-	return newFlagIndex(rules)
-}
-
 // warnFlagWithoutValue logs once per flag key that a flag was skipped because
 // the rules file has no value for it.
 func (m *FlagManager) warnFlagWithoutValue(key string) {
@@ -329,111 +274,8 @@ func (m *FlagManager) warnFlagWithoutValue(key string) {
 	m.logger.Warn("skipping flag with no value; falling back to the caller's default", map[string]any{"flag": key})
 }
 
-// loadRulesOrFallBackToDefaults loads the current rules, but — unlike
-// loadRules — never propagates a load failure to the caller. If the
-// environment is totally unreachable (e.g. an invalid key producing an HTTP
-// 401), it logs a warning and returns an empty index instead, so Single()
-// falls through to its existing not-found handling and serves the caller's
-// own default. Mirrors the PHP reference SDK's
-// loadFlagsOrFallBackToDefaults().
-func (m *FlagManager) loadRulesOrFallBackToDefaults(ctx context.Context) *flagIndex {
-	idx, err := m.loadRules(ctx)
-	if err != nil {
-		m.logger.Warn("failed to load rules, falling back to configured default", map[string]any{"error": err.Error()})
-		return &flagIndex{byKey: map[string]FlagData{}}
-	}
-	return idx
-}
-
-// loadRules returns the rules in use. When there are none yet, it reads them from
-// the cache, or else from the API.
-func (m *FlagManager) loadRules(ctx context.Context) (*flagIndex, error) {
-	m.mu.RLock()
-	idx := m.rules
-	m.mu.RUnlock()
-	if idx != nil {
-		return idx, nil
-	}
-
-	if raw, found, err := m.cache.Get(rulesCacheKey); err == nil && found {
-		var cached RulesResponse
-		unmarshalErr := json.Unmarshal([]byte(raw), &cached)
-		if unmarshalErr == nil {
-			return m.useRules(m.indexRules(cached)), nil
-		}
-		m.logger.Warn("failed to decode cached rules", map[string]any{"error": unmarshalErr.Error()})
-	}
-
-	return m.fetchRules(ctx)
-}
-
-// fetchRules loads the rules from the API, uses them and caches them. When the
-// load fails, it changes nothing.
-func (m *FlagManager) fetchRules(ctx context.Context) (*flagIndex, error) {
-	load := m.loads.started.Add(1)
-	fresh, err := m.apiClient.FetchRules(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	idx := m.indexRules(fresh)
-	idx.load = load
-	inUse := m.useRules(idx)
-	m.cacheRules(idx)
-	return inUse, nil
-}
-
-// useRules puts loaded rules in use, unless the manager already has the rules of
-// a later load, and returns the ones in use. Rules read from the cache never
-// replace any: a refresh may have ended since they were read.
-func (m *FlagManager) useRules(idx *flagIndex) *flagIndex {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.rules == nil || idx.load > m.rules.load {
-		m.rules = idx
-	}
-	return m.rules
-}
-
-// cacheRules replaces the cache entry with loaded rules, unless a later load
-// already did.
-//
-// When the entry can't be written it is deleted and written again, in case the
-// old entry is in the way, such as a read-only file. If that fails too, the cache
-// is left without an entry, so that a restart asks the API and doesn't bring back
-// rules that were replaced. Only a cache that can't delete either keeps the old
-// one, until it expires.
-func (m *FlagManager) cacheRules(idx *flagIndex) {
-	m.loads.mu.Lock()
-	defer m.loads.mu.Unlock()
-	if idx.load < m.loads.cached {
-		return
-	}
-	m.loads.cached = idx.load
-
-	err := m.writeCache(idx.rules)
-	if err != nil {
-		if deleteErr := m.cache.Delete(rulesCacheKey); deleteErr != nil {
-			err = errors.Join(err, deleteErr)
-		} else {
-			err = m.writeCache(idx.rules)
-		}
-	}
-	if err != nil {
-		m.logger.Warn("failed to persist rules cache", map[string]any{"error": err.Error()})
-	}
-}
-
-func (m *FlagManager) writeCache(rules RulesResponse) error {
-	serialized, err := json.Marshal(rules)
-	if err != nil {
-		return err
-	}
-	return m.cache.Set(rulesCacheKey, string(serialized), m.cacheTTL)
-}
-
 // warnUnknownFlagType logs once (per distinct unrecognized FlagType value,
-// for the lifetime of the root manager and every manager cloned from it via
+// for the lifetime of the root manager and every copy made from it via
 // WithContext/WithDefaults) that a flag was skipped because this SDK
 // release doesn't know its type.
 func (m *FlagManager) warnUnknownFlagType(key string, flagType FlagType) {

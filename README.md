@@ -161,6 +161,10 @@ for _, flag := range flags {
 }
 ~~~
 
+If the rules were never loaded and can't be, `All` returns the entries of your
+defaults collection, or an empty list if you have none, and no error. Once there are
+rules, it returns the flags in them and never adds defaults.
+
 `All` evaluates every flag in the environment against the manager's current
 context in one call. Unlike `Single`, it does not report per-flag usage —
 usage reporting is a signal tied to a specific evaluation decision, not a bulk
@@ -174,14 +178,15 @@ if err := client.Flags().RefreshRules(context.Background()); err != nil {
 }
 ~~~
 
-`RefreshRules` loads the rules from the API now and replaces the ones in use. If
-the load fails, it returns the error, and flags keep the values they had. The
+`RefreshRules` loads the rules from the API now and replaces the ones in use, also
+in every manager made with `WithContext` or `WithDefaults`, before or after. If the
+load fails, it returns the error, and flags keep the values they had. The
 cached copy stays too, so an app that restarts can still start from it.
 Evaluations that run during a refresh use the old rules and don't wait for it.
 
-It refreshes the manager you call it on. One you made earlier with `WithContext`
-or `WithDefaults` keeps the rules it has, so refresh `client.Flags()` and make
-new ones from it.
+The rules it gets are always requested after you called it. If another load is in
+progress, `RefreshRules` waits for that one first. Calls that wait at the same time share
+one request.
 
 ### Manual Usage Reporting
 
@@ -192,6 +197,48 @@ evaluation path (for example, after evaluating a flag some other way):
 ~~~go
 err := client.Flags().ReportUsage(context.Background(), "new-dashboard", false)
 ~~~
+
+## Loading the Rules
+
+The first evaluation loads the rules, and the first one after the cache TTL loads them
+again. The TTL is an hour unless you set it with `WithCacheTTL`. With a TTL of 0 the
+rules never expire, and only `RefreshRules` replaces them.
+
+The call that loads the rules waits for them. During a reload, all other calls use the
+old rules and don't wait. There is never more than one load at a time.
+
+A manager and every copy made from it with `WithContext` or `WithDefaults` share the
+rules, so one load serves them all. `IsEnabled`, `GetString` and the other helpers make a
+copy for each call, and the middleware makes one for each request with a user ID.
+
+### When the API Can't Be Reached
+
+- Flags keep the values they had. If there are no rules yet, `Single` serves your default
+  and `All` returns the defaults collection. Neither returns an error because a load
+  failed.
+- After a failed load, no evaluation asks the API again for 30 seconds, or for the cache
+  TTL if that is shorter. `RefreshRules` doesn't wait. If it fails, the 30 seconds start
+  again.
+- Each failed load logs one warning to your `Logger`. It gives the reason, and says if the
+  old rules or the defaults are served.
+- The call that tries again waits for the result. If the API accepts connections but never
+  answers, that takes about 30 seconds: three tries of 10 seconds. Pass a context with a
+  deadline if your callers can't wait that long.
+
+### Contexts
+
+When the context you pass to `Single` or `All` ends, the call stops waiting and serves the
+old rules, or your default if there are none. `RefreshRules` returns the context's error.
+The load itself goes on, because other calls may be waiting for it, and its rules are used
+when it works. A canceled call never counts as a failed load.
+
+The requests for the rules keep the values of the context that started the load, for
+example for tracing. They can still be read after your request has ended, so pass the
+request's own context (`c.Request.Context()` in Gin), not an object that your framework
+reuses for the next request.
+
+A load ends after the timeout of your HTTP client and three tries. If you pass a client
+without a `Timeout`, it ends after a minute.
 
 ## Rules Files the SDK Doesn't Fully Understand
 
@@ -336,7 +383,8 @@ e.GET("/feature", func(c echo.Context) error {
 
 Every error this SDK returns satisfies the shared `zenmanage.Error` interface,
 in addition to the standard `error` interface, so you can distinguish SDK
-errors from other errors with `errors.As`:
+errors from other errors with `errors.As`. The one exception is `RefreshRules`,
+which returns the error of your context when that ends first.
 
 ~~~go
 import (
@@ -348,22 +396,27 @@ import (
 flag, err := client.Flags().Single(ctx, "unknown-flag")
 if err != nil {
     var evalErr *zenmanage.EvaluationError
-    var fetchErr *zenmanage.FetchRulesError
-    switch {
-    case errors.As(err, &evalErr):
+    if errors.As(err, &evalErr) {
         log.Println("flag not found:", evalErr.Message)
-    case errors.As(err, &fetchErr):
-        log.Println("failed to fetch rules:", fetchErr.Message, fetchErr.StatusCode)
-    default:
-        var zmErr zenmanage.Error
-        if errors.As(err, &zmErr) {
-            log.Println("SDK error:", zmErr)
-        }
     }
 }
 
 // Or pass an inline default to avoid the "not found" error entirely.
 flag, err = client.Flags().Single(ctx, "unknown-flag", false)
+
+// Only RefreshRules returns an error when the rules can't be loaded.
+if err := client.Flags().RefreshRules(ctx); err != nil {
+    var fetchErr *zenmanage.FetchRulesError
+    var zmErr zenmanage.Error
+    switch {
+    case errors.As(err, &fetchErr):
+        log.Println("failed to fetch rules:", fetchErr.Message, fetchErr.StatusCode)
+    case errors.As(err, &zmErr):
+        log.Println("SDK error:", zmErr)
+    default:
+        log.Println("stopped waiting:", err)
+    }
+}
 ~~~
 
 The concrete error types are `ConfigurationError` (invalid SDK setup),
