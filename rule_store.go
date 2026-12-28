@@ -12,17 +12,23 @@ import (
 	"time"
 )
 
-// rulesCacheKey is where the rules are cached. It is not the key releases before
-// 2.1.0 used (zenmanage_rules): a file cached by this release can hold hashed
-// identifiers, which an older release would compare with raw ones if an app
-// went back to it. Those releases never read this key, and this one never reads
-// theirs, so the first load after an upgrade fetches the rules once.
-const rulesCacheKey = "zenmanage_rules_v2"
+// rulesCacheKey is where the rules are cached. Older releases have keys of their own,
+// because an app that goes back to one must not get what this release saves. Release
+// 2.1.0 (zenmanage_rules_v2) uses an entry however old it is, and never loads the
+// rules again. Those before it (zenmanage_rules) compare hashed identifiers with raw
+// ones. This release doesn't read their keys either, so the first load after an
+// upgrade fetches the rules once.
+const rulesCacheKey = "zenmanage_rules_v3"
 
 const (
 	// failedLoadWait is how long no evaluation asks for the rules after a load
 	// failed. It is the cache TTL when that is shorter.
 	failedLoadWait = 30 * time.Second
+
+	// keepExpired is how long past the TTL the cache keeps the rules, for an app that
+	// restarts while the API is down. It says nothing about when they are loaded
+	// again: that goes by the time in the entry.
+	keepExpired = 30 * 24 * time.Hour
 
 	// loadLimit ends a load when the HTTP client has no timeout and would wait
 	// forever. With the default client a load takes about as long at most: six
@@ -40,7 +46,8 @@ type flagIndex struct {
 	rules RulesResponse
 	byKey map[string]FlagData
 	// askedAt is when the API was asked for the rules, so that of two rules files
-	// the newer one can be told. It is zero for a cache entry that doesn't say.
+	// the newer one can be told. It is zero when a cache entry doesn't say, which
+	// one that the SDK wrote always does.
 	askedAt time.Time
 }
 
@@ -63,9 +70,14 @@ func (i *flagIndex) flag(key string) (FlagData, bool) {
 	return data, ok
 }
 
+// newerThan reports if these are rules, and the API was asked for them later than for
+// others. Without others (nil), any rules are newer.
+func (i *flagIndex) newerThan(others *flagIndex) bool {
+	return i != nil && (others == nil || i.askedAt.After(others.askedAt))
+}
+
 // rulesCacheEntry is a rules file, and when the API was asked for it. The time says
 // how old rules are that another process saved, or an earlier run of this one.
-// Entries of release 2.1.0 don't have it, and that release ignores it.
 type rulesCacheEntry struct {
 	RulesResponse
 	AskedAt time.Time `json:"zenmanage_asked_at"`
@@ -248,7 +260,7 @@ func (s *ruleStore) load(load *ruleLoad) error {
 	state := s.state.Load()
 	if !load.refresh && !state.askAPI {
 		saved := s.savedRules(load)
-		if saved != nil && (state.rules == nil || saved.askedAt.After(state.rules.askedAt)) {
+		if saved.newerThan(state.rules) {
 			if left := s.timeLeft(saved); left > 0 {
 				s.state.Store(&ruleState{rules: saved, due: time.Now().Add(left)})
 				return nil
@@ -268,15 +280,17 @@ func (s *ruleStore) load(load *ruleLoad) error {
 	return nil
 }
 
-// keepOldRules starts the wait after a load that failed, and logs it. An app that
-// starts in an outage has no rules in memory. The old rules are then the ones in the
-// cache, even if they are past the TTL. The caches in this package drop them by then,
-// but a custom one may not.
+// keepOldRules starts the wait after a load that failed, and logs it. The old rules
+// can be the ones in the cache, even if they are past the TTL: when an app starts in
+// an outage, or when another process saved newer ones than this one has. When a refresh
+// failed, an app that has rules keeps those.
 func (s *ruleStore) keepOldRules(load *ruleLoad) {
 	state := s.state.Load()
 	rules, message := state.rules, "failed to load rules, keeping the old rules"
-	if rules == nil {
-		rules = s.savedRules(load)
+	if rules == nil || !load.refresh && !state.askAPI {
+		if saved := s.savedRules(load); saved.newerThan(rules) {
+			rules = saved
+		}
 	}
 	if rules == nil {
 		message = "failed to load rules, falling back to the configured defaults"
@@ -298,8 +312,17 @@ func (s *ruleStore) lifetime() time.Duration {
 	return s.cacheTTL
 }
 
+// keepFor is how long the cache keeps the rules. Without a TTL it is told what the
+// user set, which is forever for the caches in this package.
+func (s *ruleStore) keepFor() time.Duration {
+	if s.cacheTTL <= 0 {
+		return s.cacheTTL
+	}
+	return keepExpired + min(s.cacheTTL, math.MaxInt64-keepExpired)
+}
+
 // timeLeft is what is left of the lifetime of rules from the cache. An entry that
-// doesn't say how old it is gets all of it.
+// doesn't say how old it is counts as new. An app may have put it there itself.
 func (s *ruleStore) timeLeft(saved *flagIndex) time.Duration {
 	if saved.askedAt.IsZero() {
 		return s.lifetime()
@@ -406,5 +429,5 @@ func (s *ruleStore) writeCache(rules *flagIndex) error {
 	if err != nil {
 		return err
 	}
-	return s.cache.Set(rulesCacheKey, string(serialized), s.cacheTTL)
+	return s.cache.Set(rulesCacheKey, string(serialized), s.keepFor())
 }

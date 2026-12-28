@@ -102,9 +102,12 @@ func (b *ConfigBuilder) WithEnvironmentToken(token string) *ConfigBuilder {
 	return b
 }
 
-// WithCacheTTL sets how long the rules are used before they are loaded again, in
-// memory and in the cache. The default is an hour. With 0 they never expire, and only
-// RefreshRules replaces them.
+// WithCacheTTL sets how long the rules are used before they are loaded again, counted
+// from when the API was asked for them, also if they come from the cache. The default is
+// an hour. With 0 they never expire, and only RefreshRules replaces them.
+//
+// The cache keeps the rules for another 30 days, for an app that restarts while the API is
+// down.
 func (b *ConfigBuilder) WithCacheTTL(ttl time.Duration) *ConfigBuilder {
 	b.cfg.CacheTTL = ttl
 	return b

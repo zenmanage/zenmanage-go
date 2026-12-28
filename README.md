@@ -181,8 +181,8 @@ if err := client.Flags().RefreshRules(context.Background()); err != nil {
 `RefreshRules` loads the rules from the API now and replaces the ones in use, also
 in every manager made with `WithContext` or `WithDefaults`, before or after. If the
 load fails, it returns the error, and flags keep the values they had. The cached copy
-stays too, so an app that restarts within the cache TTL can still start from it.
-Evaluations that run during a refresh use the old rules and don't wait for it.
+stays too, so an app that restarts can still start from it. Evaluations that run during a
+refresh use the old rules and don't wait for it.
 
 The rules it gets are always requested after you called it. If another load is in
 progress, `RefreshRules` waits for that one first. Calls that wait at the same time share
@@ -201,8 +201,9 @@ err := client.Flags().ReportUsage(context.Background(), "new-dashboard", false)
 ## Loading the Rules
 
 The first evaluation loads the rules, and the first one after the cache TTL loads them
-again. The TTL is an hour unless you set it with `WithCacheTTL`. With a TTL of 0 the
-rules never expire, and only `RefreshRules` replaces them.
+again. The TTL is an hour unless you set it with `WithCacheTTL`. It counts from when the
+API was asked for the rules, also if they come from the cache. With a TTL of 0 the rules
+never expire, and only `RefreshRules` replaces them.
 
 The call that loads the rules waits for them. During a reload, all other calls use the
 old rules and don't wait. There is never more than one load at a time.
@@ -221,9 +222,24 @@ copy for each call, and the middleware makes one for each request with a user ID
   again.
 - Each failed load logs one warning to your `Logger`. It gives the reason, and says if the
   old rules or the defaults are served.
+- An app that restarts uses the rules it last saved, also if they are older than the cache
+  TTL. The API is still asked first. This needs a cache that survives a restart, such as
+  the filesystem cache. The default in-memory cache is empty after a restart.
 - The call that tries again waits for the result. If the API accepts connections but never
   answers, that takes about 30 seconds: three tries of 10 seconds. Pass a context with a
   deadline if your callers can't wait that long.
+
+### What the Cache Keeps
+
+The cache keeps the rules for 30 days past the TTL, for a restart while the API can't be
+reached. A custom `Cache` gets that longer time as the `ttl` in `Set`. It doesn't have to
+check how old the rules are, because the entry says when they were loaded. With a TTL of
+0, `Set` gets 0, and the entry should never expire.
+
+The rules are cached under the key `zenmanage_rules_v3`. Release 2.1.0 used
+`zenmanage_rules_v2`, and those before it `zenmanage_rules`. The SDK doesn't read the old
+keys, so the first load after upgrading fetches the rules once. An app that goes back to an
+older release doesn't read the new one, so it never gets rules that were kept past the TTL.
 
 ### Contexts
 
@@ -254,7 +270,7 @@ Zenmanage can write the identifiers that context and segment rules list (emails,
 
 - Percentage rollouts still bucket on the raw identifier of your context.
 - A marker this release can't use (an algorithm it doesn't know, or no salt) makes every context and segment rule not match, `notequal` and `notin` included, and logs one warning. Attribute rules, rollouts and the flags' own values still work.
-- Rules are cached under the key `zenmanage_rules_v2`. Releases before 2.1.0 used `zenmanage_rules`, so the first load after upgrading fetches the rules once, and an app that goes back to an older release never reads hashed rules.
+- Releases before 2.1.0 can't match hashed identifiers. They keep their rules under another cache key, so an app that goes back to one never reads hashed rules.
 
 The salt is public, and SHA-256 is fast, so the digests hide identifiers without protecting them from an offline dictionary attack: a predictable value such as an email address or a sequential ID can be guessed from a list and confirmed against the digests. Hashing stops anyone reading the list of targeted identifiers straight out of the rules file, not someone who already has, or can guess, the identifier. Random IDs (UUIDs, ULIDs) are not practical to guess.
 

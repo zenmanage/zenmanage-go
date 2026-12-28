@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net/http"
 	"runtime"
@@ -725,31 +726,16 @@ func TestReloadingAfterTheTTL(t *testing.T) {
 		assertRequests(t, api, 2, "after the TTL")
 	})
 
-	// The entry doesn't say how old it is, so it is good for one TTL, and never
-	// replaces rules in memory.
-	inTime(t, "an entry of an earlier release is used once", func(t *testing.T) {
+	// The SDK didn't write such an entry. An app may have, to start from a rules file
+	// of its own. It is good for one TTL, and never replaces rules in memory.
+	inTime(t, "an entry that doesn't say how old it is counts as new", func(t *testing.T) {
 		api := &fakeAPI{}
 		cache := foreverCache{NewInMemoryCache()}
-		_ = cache.Set(rulesCacheKey, colorFile("2.1.0"), 0)
+		_ = cache.Set(rulesCacheKey, colorFile("seeded"), 0)
 		manager := api.manager(t, using(cache))
-		assertColors(t, managersOf(manager), "2.1.0", "the first load")
+		assertColors(t, managersOf(manager), "seeded", "the first load")
 		time.Sleep(61 * time.Minute)
 		assertColors(t, managersOf(manager), "1", "after the TTL")
-	})
-
-	inTime(t, "rules from the cache that are past their TTL serve an outage", func(t *testing.T) {
-		api := &fakeAPI{}
-		cache := foreverCache{NewInMemoryCache()}
-		assertColors(t, []*FlagManager{api.manager(t, using(cache))}, "1", "the earlier run")
-		time.Sleep(61 * time.Minute)
-		api.answer(http.StatusForbidden)
-
-		restarted := api.manager(t, using(cache))
-		assertColors(t, managersOf(restarted), "1", "after a restart in an outage")
-		assertRequests(t, api, 2, "after a restart in an outage")
-		api.answer(0)
-		time.Sleep(31 * time.Second)
-		assertColors(t, managersOf(restarted), "3", "after the wait")
 	})
 }
 
@@ -758,6 +744,153 @@ type foreverCache struct{ Cache }
 
 func (c foreverCache) Set(key, value string, _ time.Duration) error {
 	return c.Cache.Set(key, value, 0)
+}
+
+// readOnlyCache is a cache that can't be changed, such as files without write access.
+type readOnlyCache struct{ Cache }
+
+func (readOnlyCache) Set(string, string, time.Duration) error { return errors.New("read-only") }
+func (readOnlyCache) Delete(string) error                     { return errors.New("read-only") }
+
+// setLog is a cache that remembers the lifetimes it was given.
+type setLog struct {
+	Cache
+	lifetimes []time.Duration
+}
+
+func (c *setLog) Set(key, value string, ttl time.Duration) error {
+	c.lifetimes = append(c.lifetimes, ttl)
+	return c.Cache.Set(key, value, ttl)
+}
+
+// The cache keeps the rules for 30 days past the TTL, for an app that restarts
+// while the API is down. They are used only when the API fails.
+func TestSavedRulesPastTheirTTL(t *testing.T) {
+	bg := context.Background()
+	const day = 24 * time.Hour
+
+	// saveRules is an earlier run of the app, with a TTL of an hour.
+	saveRules := func(t *testing.T, api *fakeAPI, cache Cache) {
+		t.Helper()
+		assertColors(t, []*FlagManager{api.manager(t, using(cache))}, "1", "the earlier run")
+	}
+
+	for name, newBackend := range cacheBackends {
+		for age, wait := range map[string]time.Duration{
+			"just past the TTL":        time.Hour + time.Second,
+			"almost 30 days past that": time.Hour + 30*day - time.Minute,
+		} {
+			inTime(t, "serve a restart in an outage, "+age+", "+name, func(t *testing.T) {
+				api, open := &fakeAPI{}, newBackend(t)
+				saveRules(t, api, open())
+				time.Sleep(wait)
+				api.answer(http.StatusInternalServerError)
+
+				log := &problemLog{}
+				restarted := api.manager(t, using(open()), loggingTo(log))
+				assertColors(t, managersOf(restarted), "1", "after the restart")
+				assertRequests(t, api, 4, "after the restart: the API was asked first, three times")
+				assertOneWarning(t, log, "old rules", "500")
+
+				api.answer(0)
+				time.Sleep(29 * time.Second)
+				assertColors(t, managersOf(restarted), "1", "during the wait")
+				assertRequests(t, api, 4, "during the wait")
+				time.Sleep(2 * time.Second)
+				assertColors(t, managersOf(restarted), "5", "after the wait")
+			})
+		}
+
+		inTime(t, "don't serve a restart when the API works, "+name, func(t *testing.T) {
+			api, open := &fakeAPI{}, newBackend(t)
+			saveRules(t, api, open())
+			time.Sleep(time.Hour + time.Second)
+			assertColors(t, managersOf(api.manager(t, using(open()))), "2", "after the restart")
+		})
+
+		inTime(t, "are gone after 30 days, "+name, func(t *testing.T) {
+			api, open := &fakeAPI{}, newBackend(t)
+			saveRules(t, api, open())
+			time.Sleep(time.Hour + 30*day + time.Second)
+			api.answer(http.StatusForbidden)
+
+			log := &problemLog{}
+			assertColors(t, managersOf(api.manager(t, using(open()), loggingTo(log))), "default", "after the restart")
+			assertOneWarning(t, log, "defaults", "403")
+		})
+
+		inTime(t, "don't get old with a TTL of 0, "+name, func(t *testing.T) {
+			api, open := &fakeAPI{}, newBackend(t)
+			assertColors(t, []*FlagManager{api.manager(t, using(open()), cacheTTL(0))}, "1", "the earlier run")
+			time.Sleep(365 * day)
+			assertColors(t, managersOf(api.manager(t, using(open()), cacheTTL(0))), "1", "a year later")
+			assertRequests(t, api, 1, "a year later")
+		})
+
+		// Release 2.1.0 uses what it finds under its key, however old, and never loads
+		// again. An app that goes back to it must not get rules that were kept.
+		inTime(t, "are not where release 2.1.0 looks, "+name, func(t *testing.T) {
+			open := newBackend(t)
+			saveRules(t, &fakeAPI{}, open())
+			for _, key := range []string{"zenmanage_rules_v2", "zenmanage_rules"} {
+				if entry, found, err := open().Get(key); found || err != nil {
+					t.Errorf("%s: expected no entry, got %q, %v", key, entry, err)
+				}
+			}
+		})
+	}
+
+	for name, lifetime := range map[string]struct{ ttl, want time.Duration }{
+		"an hour":     {time.Hour, time.Hour + 30*day},
+		"ten seconds": {10 * time.Second, 10*time.Second + 30*day},
+		"0":           {0, 0},
+		"the longest": {math.MaxInt64, math.MaxInt64},
+	} {
+		inTime(t, "how long the cache is told to keep them with a TTL of "+name, func(t *testing.T) {
+			cache := &setLog{Cache: NewInMemoryCache()}
+			manager := (&fakeAPI{}).manager(t, using(cache), cacheTTL(lifetime.ttl))
+			assertColors(t, []*FlagManager{manager}, "1", "the first load")
+			if !slices.Equal(cache.lifetimes, []time.Duration{lifetime.want}) {
+				t.Errorf("expected one entry for %s, got %s", lifetime.want, cache.lifetimes)
+			}
+		})
+	}
+
+	// Processes can share a cache. Of the old rules in memory and in the cache, the
+	// newer ones are served. Otherwise a process with few requests would serve values
+	// from long ago, though newer ones are at hand.
+	inTime(t, "replace older rules in memory when a reload fails", func(t *testing.T) {
+		api, shared := &fakeAPI{}, NewInMemoryCache()
+		process := func() *FlagManager { return api.manager(t, using(shared), cacheTTL(10*time.Second)) }
+		quiet, refreshing, busy := process(), process(), process()
+		assertColors(t, []*FlagManager{quiet, refreshing}, "1", "the first load")
+		time.Sleep(time.Hour)
+		assertColors(t, []*FlagManager{busy}, "2", "another process, an hour later")
+		time.Sleep(11 * time.Second)
+		api.answer(http.StatusForbidden)
+
+		log := &problemLog{}
+		quiet.store.logger = log
+		assertColors(t, managersOf(quiet), "2", "after a failed reload")
+		assertRequests(t, api, 3, "after a failed reload")
+		assertOneWarning(t, log, "old rules", "403")
+
+		if err := refreshing.RefreshRules(bg); !forbidden(err) {
+			t.Errorf("expected the 403, got %v", err)
+		}
+		assertColors(t, managersOf(refreshing), "1", "after a failed refresh, which changes nothing")
+	})
+
+	inTime(t, "don't replace newer rules in memory when a reload fails", func(t *testing.T) {
+		api, cache := &fakeAPI{}, NewInMemoryCache()
+		saveRules(t, api, cache)
+		time.Sleep(time.Hour + time.Second)
+		manager := api.manager(t, using(readOnlyCache{cache}))
+		assertColors(t, managersOf(manager), "2", "a load that can't be saved")
+		time.Sleep(time.Hour + time.Second)
+		api.answer(http.StatusForbidden)
+		assertColors(t, managersOf(manager), "2", "after a failed reload")
+	})
 }
 
 // --- 5. All() without rules ---
