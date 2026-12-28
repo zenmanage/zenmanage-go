@@ -270,7 +270,8 @@ func (s *ruleStore) load(load *ruleLoad) error {
 
 // keepOldRules starts the wait after a load that failed, and logs it. An app that
 // starts in an outage has no rules in memory. The old rules are then the ones in the
-// cache, even if they are past the TTL.
+// cache, even if they are past the TTL. The caches in this package drop them by then,
+// but a custom one may not.
 func (s *ruleStore) keepOldRules(load *ruleLoad) {
 	state := s.state.Load()
 	rules, message := state.rules, "failed to load rules, keeping the old rules"
@@ -385,16 +386,16 @@ func (s *ruleStore) savedRules(load *ruleLoad) *flagIndex {
 // rules that were replaced. Only a cache that can't delete either keeps the old
 // one, until it expires.
 func (s *ruleStore) save(rules *flagIndex) {
-	err := s.guarded(func() error {
-		err := s.writeCache(rules)
-		if err == nil {
-			return nil
+	write := func() error { return s.writeCache(rules) }
+	err := s.guarded(write)
+	if err != nil {
+		deleteErr := s.guarded(func() error { return s.cache.Delete(rulesCacheKey) })
+		if deleteErr == nil {
+			err = s.guarded(write)
+		} else {
+			err = errors.Join(err, deleteErr)
 		}
-		if deleteErr := s.cache.Delete(rulesCacheKey); deleteErr != nil {
-			return errors.Join(err, deleteErr)
-		}
-		return s.writeCache(rules)
-	})
+	}
 	if err != nil {
 		s.logger.Warn("failed to persist rules cache", map[string]any{"error": err.Error()})
 	}

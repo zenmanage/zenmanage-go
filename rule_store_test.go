@@ -1245,12 +1245,17 @@ func TestALoadThatPanics(t *testing.T) {
 
 	inTime(t, "writing the cache", func(t *testing.T) {
 		log := &problemLog{}
-		manager := (&fakeAPI{}).manager(t, loggingTo(log), using(brokenCache{NewInMemoryCache(), "Set"}))
+		api, cache := &fakeAPI{}, NewInMemoryCache()
+		assertColors(t, []*FlagManager{api.manager(t, using(cache))}, "1", "an earlier run, which saves its rules")
+		manager := api.manager(t, loggingTo(log), using(brokenCache{cache, "Set"}))
 		if err := manager.RefreshRules(bg); err != nil {
 			t.Errorf("the new rules are in use, so expected no error, got %v", err)
 		}
-		assertColors(t, managersOf(manager), "1", "with the new rules")
-		assertLogged(t, log, "panic", "persist")
+		assertColors(t, managersOf(manager), "2", "with the new rules")
+		assertLogged(t, log, "panic", "panic", "persist") // it tries to write twice
+		if _, found, _ := cache.Get(rulesCacheKey); found {
+			t.Error("the rules that were replaced are still in the cache, where a restart would find them")
+		}
 	})
 
 	inTime(t, "asking the API", func(t *testing.T) {

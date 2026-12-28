@@ -180,8 +180,8 @@ if err := client.Flags().RefreshRules(context.Background()); err != nil {
 
 `RefreshRules` loads the rules from the API now and replaces the ones in use, also
 in every manager made with `WithContext` or `WithDefaults`, before or after. If the
-load fails, it returns the error, and flags keep the values they had. The
-cached copy stays too, so an app that restarts can still start from it.
+load fails, it returns the error, and flags keep the values they had. The cached copy
+stays too, so an app that restarts within the cache TTL can still start from it.
 Evaluations that run during a refresh use the old rules and don't wait for it.
 
 The rules it gets are always requested after you called it. If another load is in
