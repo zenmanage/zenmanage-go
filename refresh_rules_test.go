@@ -102,6 +102,15 @@ func (api *colorAPI) manager(t *testing.T, cache Cache, options ...func(*ConfigB
 	return New(cfg).Flags()
 }
 
+// managerWithOldRules is a manager that has loaded, and cached, the "old" rules.
+func managerWithOldRules(t *testing.T, cache Cache, options ...func(*ConfigBuilder)) (*colorAPI, *FlagManager) {
+	t.Helper()
+	api := newColorAPI(t, "old")
+	manager := api.manager(t, cache, options...)
+	assertColor(t, manager, "old")
+	return api, manager
+}
+
 // restartedOffline is a new manager on a cache that is already there, for an app
 // that restarts while the API can't be reached.
 func restartedOffline(t *testing.T, cache Cache) *FlagManager {
@@ -291,9 +300,7 @@ func TestAFailedRefreshKeepsTheOldRules(t *testing.T) {
 			t.Run(backend+"/"+name, func(t *testing.T) {
 				t.Parallel()
 				open := newCache(t)
-				api := newColorAPI(t, "old")
-				manager := api.manager(t, open())
-				assertColor(t, manager, "old")
+				api, manager := managerWithOldRules(t, open())
 				saved, _, _ := open().Get(rulesCacheKey)
 
 				api.color.Store("new")
@@ -324,9 +331,7 @@ func TestAFailedRefreshKeepsTheOldRules(t *testing.T) {
 }
 
 func TestAFailedRefreshWithoutACacheKeepsTheOldRules(t *testing.T) {
-	api := newColorAPI(t, "old")
-	manager := api.manager(t, NewNullCache())
-	assertColor(t, manager, "old")
+	api, manager := managerWithOldRules(t, NewNullCache())
 
 	answer(metadataPath, 403, "")(api)
 	if err := manager.RefreshRules(context.Background()); !fetchError(403)(err) {
@@ -337,9 +342,7 @@ func TestAFailedRefreshWithoutACacheKeepsTheOldRules(t *testing.T) {
 }
 
 func TestACancelledRefreshKeepsTheOldRules(t *testing.T) {
-	api := newColorAPI(t, "old")
-	manager := api.manager(t, NewInMemoryCache())
-	assertColor(t, manager, "old")
+	api, manager := managerWithOldRules(t, NewInMemoryCache())
 
 	api.color.Store("new")
 	arrived, _ := api.holdFirstRulesFile(t, "new")
@@ -359,9 +362,7 @@ func TestARefreshServesAndCachesTheNewRules(t *testing.T) {
 	for backend, newCache := range cacheBackends {
 		t.Run(backend, func(t *testing.T) {
 			open := newCache(t)
-			api := newColorAPI(t, "old")
-			manager := api.manager(t, open())
-			assertColor(t, manager, "old")
+			api, manager := managerWithOldRules(t, open())
 
 			api.color.Store("new")
 			assertRefreshes(t, manager)
@@ -380,9 +381,7 @@ func TestARefreshServesAndCachesTheNewRules(t *testing.T) {
 // old entry could not be deleted, and then kept the rules it was to replace.
 func TestARefreshIsNotAnsweredFromTheCache(t *testing.T) {
 	cache := &faultyCache{Cache: NewInMemoryCache()}
-	api := newColorAPI(t, "old")
-	manager := api.manager(t, cache)
-	assertColor(t, manager, "old")
+	api, manager := managerWithOldRules(t, cache)
 
 	cache.failDelete.Store(true)
 	api.color.Store("new")
@@ -451,9 +450,7 @@ func TestARefreshThatCannotWriteTheCache(t *testing.T) {
 	t.Run("removes the old entry", func(t *testing.T) {
 		cache := &faultyCache{Cache: NewInMemoryCache()}
 		logger := &capturingLogger{}
-		api := newColorAPI(t, "old")
-		manager := api.manager(t, cache, func(b *ConfigBuilder) { b.WithLogger(logger) })
-		assertColor(t, manager, "old")
+		api, manager := managerWithOldRules(t, cache, func(b *ConfigBuilder) { b.WithLogger(logger) })
 
 		cache.failSet.Store(true)
 		api.color.Store("new")
@@ -469,11 +466,12 @@ func TestARefreshThatCannotWriteTheCache(t *testing.T) {
 		}
 	})
 
+	// Nothing can be done about the entry then, as before. The refresh still
+	// worked: the new rules are in use, and the log says why they aren't cached.
 	t.Run("and can't remove the old entry", func(t *testing.T) {
 		cache := &faultyCache{Cache: NewInMemoryCache()}
-		api := newColorAPI(t, "old")
-		manager := api.manager(t, cache)
-		assertColor(t, manager, "old")
+		logger := &capturingLogger{}
+		api, manager := managerWithOldRules(t, cache, func(b *ConfigBuilder) { b.WithLogger(logger) })
 
 		cache.failSet.Store(true)
 		cache.failDelete.Store(true)
@@ -481,15 +479,17 @@ func TestARefreshThatCannotWriteTheCache(t *testing.T) {
 		assertRefreshes(t, manager)
 
 		assertColor(t, manager, "new")
+		assertColor(t, restartedOffline(t, cache), "old")
+		if len(logger.warns) != 1 || logger.warns[0] != "failed to persist rules cache" {
+			t.Errorf("expected one warning about the cache, got %q", logger.warns)
+		}
 	})
 
 	// A file that another user wrote can be read-only in a directory the app can
 	// write to: it can't be overwritten, but it can be replaced.
 	t.Run("until the old entry is out of the way", func(t *testing.T) {
 		directory := t.TempDir()
-		api := newColorAPI(t, "old")
-		manager := api.manager(t, NewFileSystemCache(directory))
-		assertColor(t, manager, "old")
+		api, manager := managerWithOldRules(t, NewFileSystemCache(directory))
 		if err := os.Chmod(filepath.Join(directory, rulesCacheKey+".json"), 0o444); err != nil {
 			t.Fatal(err)
 		}
@@ -509,9 +509,7 @@ func TestACopyRefreshThatFailsKeepsEveryonesRules(t *testing.T) {
 	for name, copyOf := range copies {
 		t.Run(name, func(t *testing.T) {
 			cache := NewInMemoryCache()
-			api := newColorAPI(t, "old")
-			parent := api.manager(t, cache)
-			assertColor(t, parent, "old")
+			api, parent := managerWithOldRules(t, cache)
 			refreshed, other := copyOf(parent), copyOf(parent)
 
 			answer(metadataPath, 403, "")(api)
@@ -534,9 +532,7 @@ func TestACopyRefreshThatFailsKeepsEveryonesRules(t *testing.T) {
 func TestEvaluationsDuringARefreshKeepTheOldRules(t *testing.T) {
 	for name, wantAfter := range map[string]string{"that works": "new", "that fails": "old"} {
 		t.Run(name, func(t *testing.T) {
-			api := newColorAPI(t, "old")
-			manager := api.manager(t, NewInMemoryCache())
-			assertColor(t, manager, "old")
+			api, manager := managerWithOldRules(t, NewInMemoryCache())
 
 			body := "new"
 			if wantAfter == "old" {

@@ -401,7 +401,8 @@ func (m *FlagManager) useRules(idx *flagIndex) *flagIndex {
 // When the entry can't be written it is deleted and written again, in case the
 // old entry is in the way, such as a read-only file. If that fails too, the cache
 // is left without an entry, so that a restart asks the API and doesn't bring back
-// rules that were replaced.
+// rules that were replaced. Only a cache that can't delete either keeps the old
+// one, until it expires.
 func (m *FlagManager) cacheRules(idx *flagIndex) {
 	m.loads.mu.Lock()
 	defer m.loads.mu.Unlock()
