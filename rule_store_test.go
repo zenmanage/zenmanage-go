@@ -2,10 +2,11 @@ package zenmanage
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
+	"math/big"
 	"net/http"
 	"runtime"
 	"slices"
@@ -1279,6 +1280,15 @@ func TestALoadThatPanics(t *testing.T) {
 
 // --- Everything at once ---
 
+// random returns a number from 0 up to, but not including, limit.
+func random[T ~int | ~int64](limit T) T {
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(limit)))
+	if err != nil {
+		panic(err)
+	}
+	return T(n.Int64())
+}
+
 // Evaluations, refreshes and callers that leave, while the API fails now and
 // then. What must hold for each call is checked against what was known when it
 // was made.
@@ -1286,9 +1296,9 @@ func TestLoadsUnderStress(t *testing.T) {
 	for round := range 5 {
 		inTime(t, strconv.Itoa(round), func(t *testing.T) {
 			api := &fakeAPI{
-				latency: func() time.Duration { return rand.N(300 * time.Millisecond) },
+				latency: func() time.Duration { return random(300 * time.Millisecond) },
 				statusFor: func() int {
-					return []int{0, 0, 0, http.StatusForbidden, http.StatusInternalServerError, http.StatusTooManyRequests}[rand.N(6)]
+					return []int{0, 0, 0, http.StatusForbidden, http.StatusInternalServerError, http.StatusTooManyRequests}[random(6)]
 				},
 			}
 			manager := api.manager(t, cacheTTL(2*time.Second))
@@ -1319,13 +1329,13 @@ func TestLoadsUnderStress(t *testing.T) {
 			for range 40 {
 				all.Go(func() {
 					for range 100 {
-						time.Sleep(rand.N(200 * time.Millisecond))
-						m := managersOf(manager)[rand.N(4)]
+						time.Sleep(random(200 * time.Millisecond))
+						m := managersOf(manager)[random(4)]
 						ctx, cancel := context.Background(), context.CancelFunc(func() {})
-						if rand.N(3) == 0 {
-							ctx, cancel = context.WithTimeout(ctx, rand.N(200*time.Millisecond))
+						if random(3) == 0 {
+							ctx, cancel = context.WithTimeout(ctx, random(200*time.Millisecond))
 						}
-						if rand.N(8) > 0 {
+						if random(8) > 0 {
 							evaluate(ctx, m, 0)
 							cancel()
 							continue
