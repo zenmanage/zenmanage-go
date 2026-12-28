@@ -102,7 +102,12 @@ func (b *ConfigBuilder) WithEnvironmentToken(token string) *ConfigBuilder {
 	return b
 }
 
-// WithCacheTTL sets cache TTL.
+// WithCacheTTL sets how long the rules are used before they are loaded again, counted
+// from when the API was asked for them, also if they come from the cache. The default is
+// an hour. With 0 they never expire, and only RefreshRules replaces them.
+//
+// The cache keeps the rules for another 30 days, for an app that restarts while the API is
+// down.
 func (b *ConfigBuilder) WithCacheTTL(ttl time.Duration) *ConfigBuilder {
 	b.cfg.CacheTTL = ttl
 	return b
@@ -146,7 +151,8 @@ func (b *ConfigBuilder) WithCache(cache Cache) *ConfigBuilder {
 	return b
 }
 
-// WithHTTPClient sets custom http client.
+// WithHTTPClient sets custom http client. Give it a Timeout, which limits each try to
+// load the rules. Without one, a whole load is ended after a minute.
 func (b *ConfigBuilder) WithHTTPClient(client *http.Client) *ConfigBuilder {
 	if client != nil {
 		b.cfg.HTTPClient = client

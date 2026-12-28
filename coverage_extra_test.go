@@ -381,7 +381,7 @@ func TestFlagManagerAll(t *testing.T) {
 	manager := New(cfg).Flags()
 
 	b := true
-	manager.rules = newFlagIndex(RulesResponse{Version: "1", Flags: []FlagData{
+	useRules(manager, RulesResponse{Version: "1", Flags: []FlagData{
 		{Version: "1", Type: FlagTypeBoolean, Key: "a", Name: "A", Target: Target{Value: ValueEnvelope{Value: struct {
 			Boolean *bool    `json:"boolean,omitempty"`
 			String  *string  `json:"string,omitempty"`
@@ -415,7 +415,7 @@ func TestFlagManagerAllPreservesPayloadOrder(t *testing.T) {
 			JSON    any      `json:"json,omitempty"`
 		}{Boolean: &b}}}}
 	}
-	manager.rules = newFlagIndex(RulesResponse{Version: "1", Flags: flagsData})
+	useRules(manager, RulesResponse{Version: "1", Flags: flagsData})
 
 	flags, err := manager.All(context.Background())
 	if err != nil {
@@ -440,7 +440,7 @@ func TestFlagManagerSingleDuplicateKeyFirstWins(t *testing.T) {
 
 	first := true
 	second := false
-	manager.rules = newFlagIndex(RulesResponse{Version: "1", Flags: []FlagData{
+	useRules(manager, RulesResponse{Version: "1", Flags: []FlagData{
 		{Version: "1", Type: FlagTypeBoolean, Key: "dup", Name: "first", Target: Target{Value: ValueEnvelope{Value: struct {
 			Boolean *bool    `json:"boolean,omitempty"`
 			String  *string  `json:"string,omitempty"`
@@ -551,7 +551,7 @@ func TestFlagManagerLoadRulesCacheHit(t *testing.T) {
 	cfg, _ := NewConfigBuilder().WithEnvironmentToken("srv_token").Build()
 	manager := New(cfg).Flags()
 
-	_ = manager.cache.Set(rulesCacheKey, `{"version":"1","flags":[]}`, time.Minute)
+	_ = manager.store.cache.Set(rulesCacheKey, `{"version":"1","flags":[]}`, time.Minute)
 
 	flags, err := manager.All(context.Background())
 	if err != nil || len(flags) != 0 {
@@ -564,7 +564,7 @@ func TestFlagManagerLoadRulesCacheHit(t *testing.T) {
 func TestFlagManagerSingleMissingNoDefault(t *testing.T) {
 	cfg, _ := NewConfigBuilder().WithEnvironmentToken("srv_token").Build()
 	manager := New(cfg).Flags()
-	manager.rules = newFlagIndex(RulesResponse{Version: "1", Flags: []FlagData{}})
+	useRules(manager, RulesResponse{Version: "1", Flags: []FlagData{}})
 
 	_, err := manager.Single(context.Background(), "ghost")
 	if err == nil {

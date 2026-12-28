@@ -542,8 +542,8 @@ func writeRulesFile(w http.ResponseWriter, file string) {
 }
 
 func TestRulesCacheKeyIsNew(t *testing.T) {
-	if rulesCacheKey == "zenmanage_rules" {
-		t.Fatal("hashed rules must not be cached where an older release would read them")
+	if rulesCacheKey == "zenmanage_rules" || rulesCacheKey == "zenmanage_rules_v2" {
+		t.Fatal("rules must not be cached where a release that can't handle them would read them")
 	}
 }
 
