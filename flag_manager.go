@@ -3,7 +3,9 @@ package zenmanage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,11 +20,15 @@ const rulesCacheKey = "zenmanage_rules_v2"
 // built once from it, so repeated Single() calls against the same loaded
 // rules don't each re-scan the flag list. On duplicate keys within a
 // payload, the first occurrence wins, matching the previous linear-scan
-// behavior. Both fields are immutable after construction, so a *flagIndex
-// can be shared across FlagManager clones (see clone()) without copying.
+// behavior. The fields don't change once a manager uses the index, so a
+// *flagIndex can be shared across FlagManager clones (see clone()) without
+// copying.
 type flagIndex struct {
 	rules RulesResponse
 	byKey map[string]FlagData
+	// load is the number of the API load the rules are from (see ruleLoads), or 0
+	// when they were read from the cache.
+	load uint64
 }
 
 func newFlagIndex(rules RulesResponse) *flagIndex {
@@ -35,6 +41,17 @@ func newFlagIndex(rules RulesResponse) *flagIndex {
 	return &flagIndex{rules: rules, byKey: byKey}
 }
 
+// ruleLoads numbers the API loads of a manager and of every copy made from it,
+// in the order they start. Loads can overlap, and the numbers keep one that ends
+// late from replacing the rules of a load that started after it, in a manager or
+// in the cache they share.
+type ruleLoads struct {
+	started atomic.Uint64
+
+	mu     sync.Mutex // held while the cache entry is replaced
+	cached uint64     // the last load to replace the cache entry
+}
+
 // FlagManager handles rule loading and flag evaluation.
 type FlagManager struct {
 	apiClient  *APIClient
@@ -42,6 +59,7 @@ type FlagManager struct {
 	ruleEngine *RuleEngine
 	cacheTTL   time.Duration
 	logger     Logger
+	loads      *ruleLoads // shared with every clone
 
 	mu       sync.RWMutex
 	rules    *flagIndex
@@ -65,6 +83,7 @@ func NewFlagManager(apiClient *APIClient, cache Cache, ruleEngine *RuleEngine, c
 		ruleEngine: ruleEngine,
 		cacheTTL:   cacheTTL,
 		logger:     logger,
+		loads:      &ruleLoads{},
 		warned:     &sync.Map{},
 	}
 }
@@ -84,6 +103,7 @@ func (m *FlagManager) clone() *FlagManager {
 		ruleEngine: m.ruleEngine,
 		cacheTTL:   m.cacheTTL,
 		logger:     m.logger,
+		loads:      m.loads,
 		warned:     m.warned,
 	}
 	clone.rules = rules
@@ -106,13 +126,14 @@ func (m *FlagManager) WithDefaults(defaults *DefaultsCollection) *FlagManager {
 	return clone
 }
 
-// RefreshRules forces rules refresh from API.
+// RefreshRules loads the rules from the API now, without looking at the cache.
+//
+// The rules in use and the cached copy are replaced only when the load works.
+// If it fails, RefreshRules returns the error and both stay as they were, so
+// flags keep the values they had. Evaluations that run during a refresh use the
+// old rules and don't wait for it.
 func (m *FlagManager) RefreshRules(ctx context.Context) error {
-	m.mu.Lock()
-	m.rules = nil
-	m.mu.Unlock()
-	_ = m.cache.Delete(rulesCacheKey)
-	_, err := m.loadRules(ctx)
+	_, err := m.fetchRules(ctx)
 	return err
 }
 
@@ -324,45 +345,90 @@ func (m *FlagManager) loadRulesOrFallBackToDefaults(ctx context.Context) *flagIn
 	return idx
 }
 
+// loadRules returns the rules in use. When there are none yet, it reads them from
+// the cache, or else from the API.
 func (m *FlagManager) loadRules(ctx context.Context) (*flagIndex, error) {
 	m.mu.RLock()
-	if m.rules != nil {
-		idx := m.rules
-		m.mu.RUnlock()
+	idx := m.rules
+	m.mu.RUnlock()
+	if idx != nil {
 		return idx, nil
 	}
-	m.mu.RUnlock()
 
 	if raw, found, err := m.cache.Get(rulesCacheKey); err == nil && found {
 		var cached RulesResponse
 		unmarshalErr := json.Unmarshal([]byte(raw), &cached)
 		if unmarshalErr == nil {
-			idx := m.indexRules(cached)
-			m.mu.Lock()
-			m.rules = idx
-			m.mu.Unlock()
-			return idx, nil
+			return m.useRules(m.indexRules(cached)), nil
 		}
 		m.logger.Warn("failed to decode cached rules", map[string]any{"error": unmarshalErr.Error()})
 	}
 
+	return m.fetchRules(ctx)
+}
+
+// fetchRules loads the rules from the API, uses them and caches them. When the
+// load fails, it changes nothing.
+func (m *FlagManager) fetchRules(ctx context.Context) (*flagIndex, error) {
+	load := m.loads.started.Add(1)
 	fresh, err := m.apiClient.FetchRules(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	serialized, err := json.Marshal(fresh)
-	if err == nil {
-		if err := m.cache.Set(rulesCacheKey, string(serialized), m.cacheTTL); err != nil {
-			m.logger.Warn("failed to persist rules cache", map[string]any{"error": err.Error()})
+	idx := m.indexRules(fresh)
+	idx.load = load
+	inUse := m.useRules(idx)
+	m.cacheRules(idx)
+	return inUse, nil
+}
+
+// useRules puts loaded rules in use, unless the manager already has the rules of
+// a later load, and returns the ones in use. Rules read from the cache never
+// replace any: a refresh may have ended since they were read.
+func (m *FlagManager) useRules(idx *flagIndex) *flagIndex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.rules == nil || idx.load > m.rules.load {
+		m.rules = idx
+	}
+	return m.rules
+}
+
+// cacheRules replaces the cache entry with loaded rules, unless a later load
+// already did.
+//
+// When the entry can't be written it is deleted and written again, in case the
+// old entry is in the way, such as a read-only file. If that fails too, the cache
+// is left without an entry, so that a restart asks the API and doesn't bring back
+// rules that were replaced.
+func (m *FlagManager) cacheRules(idx *flagIndex) {
+	m.loads.mu.Lock()
+	defer m.loads.mu.Unlock()
+	if idx.load < m.loads.cached {
+		return
+	}
+	m.loads.cached = idx.load
+
+	err := m.writeCache(idx.rules)
+	if err != nil {
+		if deleteErr := m.cache.Delete(rulesCacheKey); deleteErr != nil {
+			err = errors.Join(err, deleteErr)
+		} else {
+			err = m.writeCache(idx.rules)
 		}
 	}
+	if err != nil {
+		m.logger.Warn("failed to persist rules cache", map[string]any{"error": err.Error()})
+	}
+}
 
-	idx := m.indexRules(fresh)
-	m.mu.Lock()
-	m.rules = idx
-	m.mu.Unlock()
-	return idx, nil
+func (m *FlagManager) writeCache(rules RulesResponse) error {
+	serialized, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	return m.cache.Set(rulesCacheKey, string(serialized), m.cacheTTL)
 }
 
 // warnUnknownFlagType logs once (per distinct unrecognized FlagType value,

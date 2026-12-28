@@ -166,6 +166,23 @@ context in one call. Unlike `Single`, it does not report per-flag usage —
 usage reporting is a signal tied to a specific evaluation decision, not a bulk
 retrieval.
 
+### Refresh the Rules
+
+~~~go
+if err := client.Flags().RefreshRules(context.Background()); err != nil {
+    log.Println("rules not refreshed, still using the old ones:", err)
+}
+~~~
+
+`RefreshRules` loads the rules from the API now and replaces the ones in use. If
+the load fails, it returns the error, and flags keep the values they had. The
+cached copy stays too, so an app that restarts can still start from it.
+Evaluations that run during a refresh use the old rules and don't wait for it.
+
+It refreshes the manager you call it on. One you made earlier with `WithContext`
+or `WithDefaults` keeps the rules it has, so refresh `client.Flags()` and make
+new ones from it.
+
 ### Manual Usage Reporting
 
 `Single` reports usage automatically on every evaluation. Call `ReportUsage`

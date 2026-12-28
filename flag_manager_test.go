@@ -332,7 +332,7 @@ func TestFlagManagerEvaluatesRulesAndRollout(t *testing.T) {
 	}
 }
 
-func TestFlagManagerRefreshRulesClearsCache(t *testing.T) {
+func TestFlagManagerRefreshRulesReplacesTheLoadedRules(t *testing.T) {
 	cfg, _ := NewConfigBuilder().WithEnvironmentToken("srv_token").Build()
 	manager := New(cfg).Flags()
 	_ = manager.cache.Set(rulesCacheKey, `{"version":"1","flags":[]}`, time.Minute)

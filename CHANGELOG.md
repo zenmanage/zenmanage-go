@@ -6,6 +6,11 @@ The format follows Keep a Changelog and Semantic Versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- A failed `RefreshRules()` no longer throws away the rules you had. It still returns the error, but your flags keep their values, and the cached copy stays, so an app that restarts can still start from it. Before, the old rules and the cached copy were deleted before the new ones were fetched, so after a failed refresh `Single()` served your default for every flag and `All()` returned an error until a later load worked. Flags evaluated during a refresh now use the old rules too. Before, each of those calls fetched the rules itself (ZEN-2549).
+- `RefreshRules()` no longer leaves you with older rules while reporting success. Before, that could happen when two loads overlapped and the one that started first finished last, or when the cached copy couldn't be deleted and was loaded again. Now a refresh always asks the API, and the load that started last wins (ZEN-2549).
+
 ## [2.1.0] - 2026-12-20
 
 ### Added
