@@ -6,6 +6,8 @@ The format follows Keep a Changelog and Semantic Versioning.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-28
+
 ### Changed
 
 - The rules are loaded again after the cache TTL, which is an hour unless you set it. Before, a manager that had loaded its rules kept them until you called `RefreshRules()` or restarted the app. The first call after the TTL waits for the new rules, and other calls use the old ones in the meantime. Rules read from the cache are used for the rest of their TTL. With a TTL of 0 the rules still never expire (ZEN-1763).
